@@ -431,6 +431,7 @@ public final class MainActivity extends ComponentActivity {
         header.setMinimumHeight(ui.dp(56));
         root.addView(header, new LinearLayout.LayoutParams(-1, -2));
         ScrollView scroll = new ScrollView(this);
+        scroll.setDefaultFocusHighlightEnabled(false);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
