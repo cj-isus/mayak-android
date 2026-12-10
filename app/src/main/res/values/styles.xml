@@ -1,4 +1,5 @@
 <resources>
+    <color name="beacon_background">#101A1D</color>
     <style name="MayakTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#101A1D</item>
@@ -7,5 +8,12 @@
         <item name="android:statusBarColor">#101A1D</item>
         <item name="android:navigationBarColor">#101A1D</item>
         <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:alertDialogTheme">@style/MayakDialog</item>
+    </style>
+    <style name="MayakDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#FFC685</item>
+        <item name="android:colorBackgroundFloating">#19272C</item>
+        <item name="android:textColorPrimary">#F1F2EB</item>
+        <item name="android:textColorSecondary">#A9BABC</item>
     </style>
 </resources>

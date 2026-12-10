@@ -16,8 +16,10 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.OvershootInterpolator;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -28,6 +30,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.OneShotPreDrawListener;
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat;
 
@@ -66,8 +69,9 @@ final class ChatView {
     private String peer, serviceLabel, connectionLabel;
     private boolean listening;
     private final Runnable expirePeer = () -> { peer=null; renderStatus(); };
-    private View empty;
-    private TextView emptyHint;
+    private View empty, emptyIcon;
+    private boolean compactEmpty;
+    private TextView emptyTitle, emptyHint;
     private PopupWindow menu;
     private int pending;
     private boolean readingEnd = true;
@@ -76,7 +80,7 @@ final class ChatView {
     private boolean followScheduled;
     private boolean smoothFollow;
     private boolean overLimit;
-    private int sendFill;
+    private int sendFill, dotFill;
 
     ChatView(Design ui, LinearLayout root, LinearLayout body, LinearLayout microphone, View profiles, Runnable retryAction,
              String draft, Consumer<String> changeDraft, Runnable attachAction, Runnable removeAccessory,
@@ -89,17 +93,19 @@ final class ChatView {
         scroll.setId(R.id.chat_conversation_scroll);
 
         LinearLayout connection = ui.col();
-        connection.setPadding(ui.dp(14), ui.dp(2), ui.dp(14), ui.dp(7));
+        connection.setPadding(ui.dp(12), 0, ui.dp(12), ui.dp(4));
         dot = new View(context);
         microphone.addView(dot, new LinearLayout.LayoutParams(ui.dp(5), ui.dp(5)));
         status = ui.text("", 12, MUTED, false);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(0, -2, 1);
         statusParams.leftMargin = ui.dp(8);
         microphone.addView(status, statusParams);
         ui.add(connection, profiles, 0);
         spectrum = new ChatSignalView(context);
-        ui.addFixed(connection,spectrum,94,5);
+        float fontScale = context.getResources().getConfiguration().fontScale;
+        int spectrumHeight = 104 + Math.round(32 * Math.max(0, fontScale - 1));
+        int compactSpectrumHeight = spectrumHeight - 28;
+        ui.addFixed(connection,spectrum,spectrumHeight,6);
         retry = ui.button("Подключить микрофон", INK, PANEL, retryAction);
         retry.setVisibility(View.GONE);
         ui.add(connection, retry, 4);
@@ -133,11 +139,12 @@ final class ChatView {
         });
 
         LinearLayout composer = ui.col();
-        composer.setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(9));
+        composer.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(9));
+        composer.setBackgroundColor(NIGHT);
         root.addView(composer, new LinearLayout.LayoutParams(-1, -2));
         transfer=ui.col();
-        transfer.setBackground(ui.card(OUTGOING,0,12));
-        ui.inset(transfer,11,7);
+        transfer.setBackground(ui.card(OUTGOING,OUTLINE,14));
+        ui.inset(transfer,12,8);
         LinearLayout info=ui.row();
         transferStatus=ui.text("Подготовка сигнала…",12,INK,true);
         transferStatus.setId(R.id.chat_transfer_status);
@@ -147,9 +154,11 @@ final class ChatView {
         ui.add(transfer,info,0);
         transferBar=new ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal);
         transferBar.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        transferBar.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
         transferBar.setProgressBackgroundTintList(ColorStateList.valueOf(OUTLINE));
         transferBar.setMax(1000);
         transferBar.setId(R.id.chat_transfer_progress);
+        transferBar.setContentDescription("Передача звукового сигнала");
         ui.addFixed(transfer,transferBar,6,4);
         transfer.setVisibility(View.GONE);
         ui.add(composer,transfer,0);
@@ -201,6 +210,7 @@ final class ChatView {
         input.setHint("Сообщение");
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE |
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        input.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN);
         input.setMinHeight(ui.dp(ROW_HEIGHT));
         input.setMaxLines(4);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8192)});
@@ -208,7 +218,7 @@ final class ChatView {
         input.setText(draft);
         input.setSelection(input.length());
         input.setOnFocusChangeListener((view, focused) ->
-                field.setBackground(ui.card(SURFACE, focused ? OUTLINE : LINE, 23)));
+                field.setBackground(ui.card(SURFACE, focused ? ACCENT : LINE, 23)));
         input.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
@@ -237,6 +247,46 @@ final class ChatView {
 
         root.setFocusableInTouchMode(true);
         root.requestFocus();
+        View header = root.getChildAt(0);
+        ViewTreeObserver.OnGlobalLayoutListener fitChat = () -> {
+            WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(root);
+            boolean keyboard = insets != null && insets.isVisible(WindowInsetsCompat.Type.ime());
+            int interior = root.getHeight() - root.getPaddingTop() - root.getPaddingBottom() - header.getHeight();
+            int room = interior - composer.getHeight();
+            // Leave room to read a message while composing or when a hardware error takes up a row.
+            int monitorRoom = room - (retry.isShown() ? retry.getHeight() : 0);
+            int chartHeight = monitorRoom >= ui.dp(spectrumHeight + 48 + 114) ? spectrumHeight
+                    : !keyboard && monitorRoom >= ui.dp(compactSpectrumHeight + 48 + 56) ? compactSpectrumHeight : 0;
+            int chartVisibility = chartHeight > 0 ? View.VISIBLE : View.GONE;
+            if (chartHeight > 0 && spectrum.getLayoutParams().height != ui.dp(chartHeight)) {
+                var chartParams = spectrum.getLayoutParams();
+                chartParams.height = ui.dp(chartHeight);
+                spectrum.setLayoutParams(chartParams);
+            }
+            if (spectrum.getVisibility() != chartVisibility) spectrum.setVisibility(chartVisibility);
+            int choices = keyboard && monitorRoom < ui.dp(158) ? View.GONE : View.VISIBLE;
+            if (profiles.getVisibility() != choices) profiles.setVisibility(choices);
+            int lines = keyboard && interior < ui.dp(190) ? 2 : 4;
+            if (input.getMaxLines() != lines) input.setMaxLines(lines);
+            if (empty != null) {
+                boolean compact = keyboard && scroll.getHeight() < ui.dp(186 * fontScale);
+                if (compact != compactEmpty) {
+                    compactEmpty = compact;
+                    emptyIcon.setVisibility(compact ? View.GONE : View.VISIBLE);
+                    emptyTitle.setVisibility(compact ? View.GONE : View.VISIBLE);
+                    renderStatus();
+                }
+            }
+        };
+        root.getViewTreeObserver().addOnGlobalLayoutListener(fitChat);
+        root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View view) {}
+            @Override public void onViewDetachedFromWindow(View view) {
+                if (view.getViewTreeObserver().isAlive()) view.getViewTreeObserver().removeOnGlobalLayoutListener(fitChat);
+                status.removeCallbacks(expirePeer);
+                view.removeOnAttachStateChangeListener(this);
+            }
+        });
         connection("Подключаем микрофон…", false, false);
         updateDraft(0, false, false);
     }
@@ -247,12 +297,13 @@ final class ChatView {
         this.listening=listening;
         connectionLabel=message;
         serviceLabel=null;
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         renderStatus();
-        dot.setBackground(ui.card(listening ? MINT : sending ? ACCENT : MUTED, 0, 3));
         spectrum.mode(listening || sending,sending);
         transfer.setVisibility(sending ? View.VISIBLE : View.GONE);
         if(starting) {
             transferStatus.setText("Подготовка сигнала…"); transferTime.setText("");
+            transferBar.setIndeterminate(true);
             transferBar.setProgress(0);
         }
         renderSend();
@@ -265,7 +316,8 @@ final class ChatView {
         String timing=p.percent()+"% · "+p.secondsLeft()+" с";
         if(!TextUtils.equals(transferStatus.getText(),step)) transferStatus.setText(step);
         if(!TextUtils.equals(transferTime.getText(),timing)) transferTime.setText(timing);
-        transferBar.setProgress((int)(1000*p.played()/p.total()),ValueAnimator.areAnimatorsEnabled());
+        if (transferBar.isIndeterminate()) transferBar.setIndeterminate(false);
+        transferBar.setProgress((int)(1000*p.played()/p.total()),false);
     }
 
     void peer(String name) {
@@ -274,6 +326,8 @@ final class ChatView {
     }
     void service(String label) {
         serviceLabel=label;
+        // Background receipts and retries should not interrupt a screen reader composing a message.
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
         spectrum.mode(label!=null || listening || sending,label!=null || sending);
         renderStatus();
     }
@@ -281,9 +335,17 @@ final class ChatView {
         String value=serviceLabel!=null && !sending ? "Служебный эфир · "+serviceLabel :
                 listening && peer!=null ? "На связи · "+peer : connectionLabel;
         if(!TextUtils.equals(value,status.getText())) status.setText(value);
+        int color = sending || serviceLabel != null ? ACCENT : listening ? MINT : MUTED;
+        if (color != dotFill) {
+            dot.setBackground(ui.card(color, 0, 3));
+            dotFill = color;
+        }
         if (emptyHint != null) {
-            String hint = sending ? "Идёт передача первого сообщения" : peer != null
-                    ? "Можно отправить первое сообщение" : "Откройте звуковой чат\nна втором телефоне.";
+            String title = sending ? "Передаём сообщение" : peer != null && listening ? "Собеседник на связи" : "Начните разговор";
+            String hint = sending ? "Ход передачи виден под перепиской." : !listening ? connectionLabel : peer != null
+                    ? "Напишите первое сообщение." : "Откройте звуковой чат на втором телефоне и положите устройства рядом.";
+            if (compactEmpty) hint = sending ? "Передаём сообщение…" : "Пока нет сообщений";
+            if (!TextUtils.equals(title, emptyTitle.getText())) emptyTitle.setText(title);
             if (!TextUtils.equals(hint, emptyHint.getText())) emptyHint.setText(hint);
         }
     }
@@ -291,9 +353,11 @@ final class ChatView {
     void updateDraft(int bytes, boolean canSend, boolean fileLoading) {
         boolean invalid = bytes > Protocol.MAX_SOUND;
         boolean hadCounter = counter.getVisibility() == View.VISIBLE;
-        if (bytes >= Protocol.MAX_SOUND - 64) {
-            counter.setText(context.getString(R.string.chat_byte_count, bytes, Protocol.MAX_SOUND));
-            counter.setTextColor(invalid ? Design.ERROR : MUTED);
+        if (fileLoading || bytes >= Protocol.MAX_SOUND - 64) {
+            String budget = invalid ? "Сократите на " + (bytes - Protocol.MAX_SOUND) + " Б"
+                    : context.getString(R.string.chat_byte_count, bytes, Protocol.MAX_SOUND);
+            counter.setText(fileLoading ? "Читаем файл…" : budget);
+            counter.setTextColor(invalid && !fileLoading ? Design.ERROR : MUTED);
             counter.setVisibility(View.VISIBLE);
             if (!hadCounter) arrive(counter, 4, .98f);
         } else if (hadCounter) counter.setVisibility(View.GONE);
@@ -304,7 +368,7 @@ final class ChatView {
         boolean wasEnabled = send.isEnabled();
         send.setEnabled(canSend);
         attach.setEnabled(!fileLoading);
-        attach.setAlpha(fileLoading ? .5f : 1);
+        attach.setAlpha(fileLoading ? .6f : 1);
         renderSend();
         if (!wasEnabled && canSend && !confirming) arrive(sendArrow, 3, .78f);
     }
@@ -312,12 +376,12 @@ final class ChatView {
     void draftAccessory(Protocol.Payload file, String quote, boolean animate) {
         boolean isFile = file != null;
         input.setEnabled(!isFile);
-        input.setHint(isFile ? "Текст после файла" : "Сообщение");
+        input.setHint(isFile ? "К отправке выбран файл" : "Сообщение");
         if (!isFile && quote.isEmpty()) {
             accessory.setVisibility(View.GONE);
             return;
         }
-        accessoryTitle.setText(isFile ? file.bytes.length + " Б · Файл" : "Ответ на сообщение");
+        accessoryTitle.setText(isFile ? "Файл · " + file.bytes.length + " Б" : "Ответ на сообщение");
         accessorySubtitle.setText(isFile ? file.name : quote);
         accessoryFile.setVisibility(isFile ? View.VISIBLE : View.GONE);
         accessoryReply.setVisibility(isFile ? View.GONE : View.VISIBLE);
@@ -361,6 +425,8 @@ final class ChatView {
         if (empty != null) {
             messages.removeView(empty);
             empty = null;
+            emptyIcon = null;
+            emptyTitle = null;
             emptyHint = null;
             body.setGravity(Gravity.BOTTOM);
         } else if (trim) {
@@ -374,7 +440,7 @@ final class ChatView {
         boolean isFile = payload.kind == Protocol.Kind.FILE;
         LinearLayout container = ui.col();
         container.setTag(id);
-        container.setPadding(received ? 0 : ui.dp(44), ui.dp(4), received ? ui.dp(44) : 0, 0);
+        container.setPaddingRelative(received ? 0 : ui.dp(32), ui.dp(4), received ? ui.dp(32) : 0, 0);
         container.setGravity(received ? Gravity.START : Gravity.END);
         LinearLayout bubble = ui.col();
         GradientDrawable surface = ui.card(received ? SURFACE : OUTGOING, received ? LINE : OUTLINE, 17);
@@ -402,12 +468,14 @@ final class ChatView {
             ui.add(bubble, fileLabel, 0);
         }
         ui.add(bubble, content, isFile || quoted ? 4 : 0);
-        TextView meta = ui.text(time, 11, received ? MUTED : ACCENT, false);
+        TextView meta = ui.text(time, 12, received ? MUTED : ACCENT, false);
         meta.setGravity(Gravity.END);
         ui.add(bubble, meta, 5);
         if (isFile) {
             bubble.setOnClickListener(view -> save.run());
             ViewCompat.replaceAccessibilityAction(bubble, AccessibilityActionCompat.ACTION_CLICK, "Сохранить файл", null);
+            TextView saveHint = ui.text("Сохранить файл", 13, received ? MINT : ACCENT, true);
+            ui.add(bubble, saveHint, 7);
         }
         String replyText = value;
         Runnable replyAction = reply == null ? null : () -> reply.accept(replyText);
@@ -475,11 +543,19 @@ final class ChatView {
         LinearLayout welcome = ui.col();
         welcome.setGravity(Gravity.CENTER_HORIZONTAL);
         SignalArtwork.Icon mark = icon(SOUND, ACCENT, 25);
-        welcome.addView(mark, new LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)));
-        TextView hint = ui.text("Откройте звуковой чат\nна втором телефоне.", 14, MUTED, false);
+        emptyIcon = mark;
+        mark.setBackground(ui.card(OUTGOING, OUTLINE, 16));
+        welcome.addView(mark, new LinearLayout.LayoutParams(ui.dp(46), ui.dp(46)));
+        emptyTitle = ui.text("", 19, INK, true);
+        emptyTitle.setGravity(Gravity.CENTER);
+        ui.add(welcome, emptyTitle, 10);
+        TextView hint = ui.text("", 14, MUTED, false);
         emptyHint = hint;
         hint.setGravity(Gravity.CENTER);
-        ui.add(welcome, hint, 4);
+        hint.setMaxWidth(ui.dp(310));
+        LinearLayout.LayoutParams hintPosition = new LinearLayout.LayoutParams(-2,-2);
+        hintPosition.setMargins(ui.dp(12), ui.dp(5), ui.dp(12), 0);
+        welcome.addView(hint, hintPosition);
         ui.add(messages, welcome, 0);
         empty = welcome;
     }
@@ -509,18 +585,28 @@ final class ChatView {
         addOption(options, "Копировать", COPY, copy);
         if (reply != null) addOption(options, "Ответить", REPLY, reply);
         if (save != null) addOption(options, "Сохранить файл", FILE, save);
-        int width = ui.dp(186);
+        Rect display = new Rect();
+        anchor.getWindowVisibleDisplayFrame(display);
+        float fontScale = context.getResources().getConfiguration().fontScale;
+        int width = Math.min(display.width() - ui.dp(16), ui.dp(192 + 128 * Math.max(0, fontScale - 1)));
+        width = Math.max(1, width);
         options.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        int height = options.getMeasuredHeight();
+        int height = Math.min(options.getMeasuredHeight(), Math.max(1, display.height() - ui.dp(16)));
         int gap = ui.dp(5);
-        Rect timeline = new Rect();
-        scroll.getGlobalVisibleRect(timeline);
-        Rect anchorBounds = new Rect();
-        anchor.getGlobalVisibleRect(anchorBounds);
-        boolean above = timeline.bottom - anchorBounds.bottom < height + gap;
-        int offset = above ? -anchor.getHeight() - height - gap : gap;
-        menu = new PopupWindow(options, width, height, true);
+        int[] origin = new int[2];
+        anchor.getLocationOnScreen(origin);
+        Rect visible = new Rect();
+        anchor.getLocalVisibleRect(visible);
+        visible.offset(origin[0], origin[1]);
+        boolean above = display.bottom - visible.bottom < height + 2 * gap
+                && visible.top - display.top > display.bottom - visible.bottom;
+        int desiredTop = above ? visible.top - height - gap : visible.bottom + gap;
+        int top = Math.max(display.top + gap, Math.min(display.bottom - height - gap, desiredTop));
+        int offset = top - origin[1] - anchor.getHeight();
+        ScrollView popupScroll = new ScrollView(context);
+        popupScroll.addView(options);
+        menu = new PopupWindow(popupScroll, width, height, true);
         menu.setBackgroundDrawable(ui.card(Color.TRANSPARENT, 0, 16));
         menu.setOutsideTouchable(true);
         menu.setElevation(ui.dp(8));

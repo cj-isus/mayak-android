@@ -5,15 +5,79 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.View;
+import android.view.Gravity;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.PathInterpolator;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.TextView;
 
 /** Draws a shared selection indicator over channel rows without changing their layout. */
 final class ModePicker extends LinearLayout {
+    /** The row owns selection and focus. Its radio indicator is visual only. */
+    static final class Option extends LinearLayout {
+        private final Channel channel;
+        private final TextView detail;
+        private final RadioButton indicator;
+
+        Option(Design ui, Channel channel, View icon, Runnable select) {
+            super(ui.context);
+            this.channel = channel;
+            setGravity(Gravity.CENTER_VERTICAL);
+            setBackground(ui.ripple(ui.card(Design.PANEL, Design.LINE, 14), 14));
+            setMinimumHeight(ui.dp(64));
+            ui.inset(this, 12, 10);
+            addView(icon, new LayoutParams(ui.dp(36), ui.dp(36)));
+            LinearLayout words = ui.col();
+            words.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            ui.add(words, ui.text(channel.label, 16, Design.INK, true), 0);
+            detail = ui.text("", 13, Design.MUTED, false);
+            ui.add(words, detail, 3);
+            LayoutParams wordsSize = new LayoutParams(0, -2, 1);
+            wordsSize.setMargins(ui.dp(11), 0, ui.dp(6), 0);
+            addView(words, wordsSize);
+            indicator = new RadioButton(ui.context);
+            indicator.setClickable(false);
+            indicator.setFocusable(false);
+            indicator.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+            indicator.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            indicator.setButtonTintList(new ColorStateList(
+                    new int[][]{{android.R.attr.state_checked}, {}}, new int[]{channel.color, Design.MUTED}));
+            addView(indicator, new LayoutParams(ui.dp(32), ui.dp(36)));
+            setOnClickListener(v -> select.run());
+            setFocusable(true);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        }
+
+        void availability(boolean enabled, String hint) {
+            if (!hint.contentEquals(detail.getText())) {
+                detail.setText(hint);
+                setContentDescription(channel.label + ". " + hint);
+            }
+            setEnabled(enabled);
+            setClickable(enabled);
+            getChildAt(0).setAlpha(enabled ? 1f : .45f);
+            indicator.setVisibility(enabled ? VISIBLE : INVISIBLE);
+        }
+
+        @Override public void setSelected(boolean selected) {
+            super.setSelected(selected);
+            if (indicator != null) indicator.setChecked(selected);
+        }
+
+        @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(info);
+            info.setClassName(RadioButton.class.getName());
+            info.setCheckable(true);
+            info.setChecked(isSelected());
+        }
+    }
+
     private static final ArgbEvaluator COLORS = new ArgbEvaluator();
     private static final PathInterpolator EASE_OUT = new PathInterpolator(.20f, .75f, .20f, 1f);
 

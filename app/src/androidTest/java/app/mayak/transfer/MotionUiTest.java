@@ -28,6 +28,30 @@ import java.util.function.Predicate;
 
 @RunWith(AndroidJUnit4.class)
 public final class MotionUiTest {
+    @Test public void artworkLeavesRoomForHomeActionsAndGrowsToFitItsText() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> {
+                View root = content(activity);
+                View hero = find(root, view -> "Звуковой чат".contentEquals(
+                        view.getContentDescription() == null ? "" : view.getContentDescription()));
+                assertNotNull(hero);
+                int textHeight = requireText(hero, "Звуковой чат").getHeight();
+                float density = activity.getResources().getDisplayMetrics().density;
+                assertTrue("The background image determines the height of the card",
+                        hero.getHeight() < Math.max(220 * density, 170 * density + 4 * textHeight));
+                assertTrue(requireText(hero, "Звуковой чат").getGlobalVisibleRect(new android.graphics.Rect()));
+                View send = requireText(root, "Отправить");
+                View receive = requireText(root, "Принять");
+                if (activity.getResources().getConfiguration().screenHeightDp >= 620
+                        && activity.getResources().getConfiguration().fontScale <= 1.15f) {
+                    assertTrue(send.getGlobalVisibleRect(new android.graphics.Rect()));
+                    assertTrue(receive.getGlobalVisibleRect(new android.graphics.Rect()));
+                }
+            });
+        }
+    }
+
     @Test public void selectingReceiveMethodKeepsOneAccessibleSelectionAndUpdatesAction() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
@@ -50,6 +74,48 @@ public final class MotionUiTest {
         }
     }
 
+    @Test public void flashChoiceMatchesDeviceAndTransmitViewRendersOpticalEvents() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                clickText(content(activity), "Отправить");
+                clickText(content(activity), "Код");
+                View screen = content(activity);
+                EditText code = (EditText) find(screen, view -> view instanceof EditText);
+                assertNotNull(code);
+                code.setText("A5");
+                View flash = method(screen, Channel.FLASH);
+                boolean canOfferFlash = activity.checkSelfPermission(android.Manifest.permission.CAMERA)
+                        == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        ? HardwareSession.torchId(activity) != null
+                        : activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_FLASH);
+                assertEquals(canOfferFlash, flash.isEnabled());
+                if (canOfferFlash) {
+                    click(flash);
+                    assertSelection(screen, Channel.FLASH);
+                    clickText(screen, "Продолжить со вспышками");
+                    requireText(content(activity), "Подать пробный импульс");
+                } else {
+                    requireText(screen, "Задний фонарик недоступен");
+                    assertFalse(flash.isClickable());
+                }
+
+                // Render playback events directly. No permission request or hardware pulse is issued.
+                activity.transmitScreen(Channel.FLASH, new Protocol.Payload(Protocol.Kind.CODE, "Код", new byte[]{(byte) 0xA5}));
+                View playback = content(activity);
+                requireText(playback, "Идут вспышки");
+                requireText(playback, "Готовим фонарик…");
+                assertNotNull(find(playback, view -> view instanceof SignalArtwork.Bits));
+                HardwareSession.Events events = activity.sessionEvents(SystemClock.uptimeMillis());
+                events.progress(3, 8, "Передано 3 из 8 бит");
+                requireText(playback, "Передано 3 из 8 бит");
+                events.progress(8, 8, "Передаём контрольную сумму");
+                requireText(playback, "Передаём контрольную сумму");
+                clickText(playback, "Остановить вспышки");
+                requireText(content(activity), "Вспышки остановлены");
+            });
+        }
+    }
+
     @Test public void composeReevaluatesSelectionWhenPayloadOutgrowsSound() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
@@ -59,7 +125,8 @@ public final class MotionUiTest {
                 EditText input = (EditText) find(screen, view -> view instanceof EditText);
                 assertNotNull("Text input", input);
                 input.setText("Маяк");
-                click(method(screen, Channel.SOUND));
+                View soundOption = method(screen, Channel.SOUND);
+                click(soundOption);
                 assertSelection(content(activity), Channel.SOUND);
                 assertTrue(requireText(content(activity), "Продолжить со звуком").isEnabled());
 
@@ -71,11 +138,20 @@ public final class MotionUiTest {
                 View unsupported = method(screen, Channel.SOUND);
                 assertFalse("Sound remains selectable for an oversized payload",
                         unsupported.isEnabled() && unsupported.isClickable());
+                assertTrue("Typing replaces the focused channel row", soundOption == unsupported);
                 assertTrue(requireText(screen, "Продолжить по QR").isEnabled());
 
                 click(method(screen, Channel.HYBRID));
                 assertSelection(content(activity), Channel.HYBRID);
                 assertTrue(requireText(content(activity), "Продолжить с QR и звуком").isEnabled());
+                char[] oversized = new char[Protocol.MAX_FILE / 2 + 1];
+                Arrays.fill(oversized, 'я');
+                input.setText(new String(oversized));
+                assertFalse(requireText(screen, "Продолжить с QR и звуком").isEnabled());
+                assertNotNull(find(screen, view -> view instanceof TextView value
+                        && value.getText().toString().startsWith("Лимит 64 КиБ превышен")));
+                input.setText("Готово");
+                assertTrue(requireText(screen, "Продолжить с QR и звуком").isEnabled());
             });
         }
     }
@@ -195,6 +271,9 @@ public final class MotionUiTest {
             AccessibilityNodeInfo info = row.createAccessibilityNodeInfo();
             try {
                 assertEquals(channel.label, channel == selected, info.isSelected());
+                assertEquals(android.widget.RadioButton.class.getName(), info.getClassName());
+                assertTrue(info.isCheckable());
+                assertEquals(channel.label, channel == selected, info.isChecked());
             } finally {
                 info.recycle();
             }

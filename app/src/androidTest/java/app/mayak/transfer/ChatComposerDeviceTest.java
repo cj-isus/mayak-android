@@ -202,6 +202,47 @@ public final class ChatComposerDeviceTest {
         }
     }
 
+    @Test public void spectrumTracksProfileAndUsesTheMeasuredPeakForTheDisplayedRange() {
+        try (ActivityScenario<MainActivity> scenario = openChat()) {
+            scenario.onActivity(activity -> {
+                var chart = (ChatSignalView) required(activity, R.id.chat_spectrum);
+                click(text(content(activity), "Быстрый"));
+                assertTrue(chart.getContentDescription().toString().contains("0–24"));
+                float[] levels = new float[ChatSpectrum.HALF + 1];
+                Arrays.fill(levels, -100f);
+                levels[64] = -24f;
+                levels[480] = -53f;
+                chart.mode(true, false);
+                chart.frame(new ChatSpectrum.Frame(levels, 64, 480, 480));
+                click(chart);
+                String upper = chart.getContentDescription().toString();
+                assertTrue(upper, upper.contains("22,50 кГц") && upper.contains("-53 dBFS"));
+                click(chart);
+                String wide = chart.getContentDescription().toString();
+                assertTrue(wide, wide.contains("3,00 кГц") && wide.contains("-24 dBFS"));
+                click(text(content(activity), "Ультра"));
+                assertTrue(chart.getContentDescription().toString().contains("18–24"));
+            });
+        }
+    }
+
+    @Test public void playbackSwitchesFromPreparationToActualAudioProgress() {
+        try (ActivityScenario<MainActivity> scenario = openChat()) {
+            scenario.onActivity(activity -> {
+                HardwareSession.Events events = activity.sessionEvents(0);
+                events.conversation(true, "Отправляю");
+                var progress = (android.widget.ProgressBar) required(activity, R.id.chat_transfer_progress);
+                assertTrue(progress.isIndeterminate());
+                events.playbackPosition(new ChatPlayback.Position(1, 2, 1, 1, false, 12000, 48000));
+                assertFalse(progress.isIndeterminate());
+                assertEquals(250, progress.getProgress());
+                assertTrue(hasTextContaining(content(activity), "Пакет 1/2"));
+                events.conversation(false, "Слушаю");
+                assertFalse(progress.isShown());
+            });
+        }
+    }
+
     @Test public void receiptsOnlyAdvanceTheMatchingOutgoingBubbleAndSurviveRecreation() {
         try (ActivityScenario<MainActivity> scenario = openChat()) {
             scenario.onActivity(a -> {

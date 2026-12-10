@@ -18,6 +18,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.LinearLayout;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import java.util.Arrays;
@@ -69,6 +70,17 @@ final class Design {
         return row;
     }
 
+    FrameLayout artworkPanel(View content) {
+        return new FrameLayout(context) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                // In a ScrollView only the content determines height; artwork fills the final bounds.
+                content.measure(widthSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                int height = resolveSize(Math.max(getMinimumHeight(), content.getMeasuredHeight()), heightSpec);
+                super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+            }
+        };
+    }
+
     void inset(View view, int x, int y) { view.setPadding(dp(x), dp(y), dp(x), dp(y)); }
 
     TextView text(String value, int sp, int color, boolean bold) {
@@ -90,15 +102,20 @@ final class Design {
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(color == INK || color == MUTED ? 0x22ffffff : 0x26091614),
                 card(background, background == Color.TRANSPARENT ? 0 : background == PANEL ? LINE : background, 14),
                 card(Color.WHITE, 0, 14)));
-        b.setAccessibilityDelegate(new View.AccessibilityDelegate(){
+        action(b, value, action);
+        return b;
+    }
+
+    void action(View target, String label, Runnable action) {
+        if (!(target instanceof TextView)) target.setContentDescription(label);
+        target.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View v, android.view.accessibility.AccessibilityNodeInfo n) {
                 super.onInitializeAccessibilityNodeInfo(v, n);
                 n.setClassName("android.widget.Button");
             }
         });
-        b.setFocusable(true);
-        b.setOnClickListener(view -> action.run());
-        return b;
+        target.setFocusable(true);
+        target.setOnClickListener(view -> action.run());
     }
 
     LinearLayout tile(int background, int border, int radius) {

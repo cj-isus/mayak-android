@@ -1,0 +1,4 @@
+<resources>
+    <string name="receipt_invalid_key">Введите от 16 до 128 символов. Подойдут латинские буквы, цифры, дефис и подчёркивание.</string>
+    <string name="receipt_study_status">%1$s · %2$.1f с · попыток %3$d</string>
+</resources>

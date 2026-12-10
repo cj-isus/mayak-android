@@ -37,40 +37,52 @@ final class SoundTuningDialog {
                 "Привет".getBytes(StandardCharsets.UTF_8)) : payload;
         packets = Protocol.frames(sample, Protocol.AUDIO_CHUNK);
         compactPackets = profile.fixedBand() ? Protocol.soundFrames(sample, true) : packets;
-        estimate = ui.text("", 14, Channel.SOUND.color, true);
+        estimate = ui.text("", 15, Channel.SOUND.color, true);
     }
 
     AlertDialog show() {
         LinearLayout body = ui.col();
-        ui.inset(body, 22, 12);
-        ui.add(body, ui.text(profile.hint, 13, MUTED, false), 0);
+        ui.inset(body, 20, 12);
+        TextView band = ui.text(profile.hint, 14, INK, false);
+        ui.add(body, band, 0);
         if (profile == SoundProfile.ULTRA) {
+            band.setText(saved.highBand() ? "Частота отправки · 22,13–22,83 кГц" : "Частота отправки · 20,63–21,33 кГц");
             highBand = new CheckBox(ui.context);
             highBand.setText(R.string.ultra_high_band);
             highBand.setTextColor(INK);
             highBand.setChecked(saved.highBand());
+            highBand.setMinHeight(ui.dp(48));
+            highBand.setOnCheckedChangeListener((v, checked) -> band.setText(checked
+                    ? "Частота отправки · 22,13–22,83 кГц" : "Частота отправки · 20,63–21,33 кГц"));
             ui.add(body, highBand, 8);
-            ui.add(body, ui.text("Оба телефона должны быть обновлены. Приём автоматический. Если сообщения пропадают, выключите повышенную частоту.", 12, MUTED, false), 0);
+            ui.add(body, ui.text("Приёмник подбирает полосу сам. Если блоки пропадают, вернитесь к основной полосе.", 13, MUTED, false), 0);
         }
         if (profile.fixedBand()) {
             shortText = new CheckBox(ui.context);
             shortText.setText("Ускорять короткие сообщения");
             shortText.setTextColor(INK);
             shortText.setChecked(saved.shortText());
+            shortText.setMinHeight(ui.dp(48));
             shortText.setOnCheckedChangeListener((v, checked) -> updateEstimate());
             ui.add(body, shortText, 8);
-            ui.add(body, ui.text("До 16 байт, например «Привет». На обоих телефонах нужен обновлённый Маяк.", 12, MUTED, false), 0);
+            ui.add(body, ui.text("Короткий кадр вмещает до 16 Б, например «Привет». Для него нужна обновлённая версия на обоих телефонах.", 13, MUTED, false), 0);
         }
         for (SoundTuning.Control control : SoundTuning.Control.values()) {
             if (chat || control != SoundTuning.Control.TURNAROUND) addControl(body, control);
         }
-        ui.add(body, estimate, 8);
         updateEstimate();
         ScrollView scroll = new ScrollView(ui.context);
         scroll.addView(body);
+        LinearLayout layout = ui.col();
+        layout.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
+        estimate.setBackground(ui.card(PANEL, LINE, 12));
+        ui.inset(estimate, 12, 9);
+        LinearLayout.LayoutParams estimateSize = new LinearLayout.LayoutParams(-1, -2);
+        estimateSize.setMargins(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(4));
+        layout.addView(estimate, estimateSize);
         AlertDialog dialog = new AlertDialog.Builder(ui.context)
                 .setTitle("Звук · " + profile.label)
-                .setView(scroll)
+                .setView(layout)
                 .setPositiveButton("Сохранить", (d, w) -> settings().save(ui.context, profile))
                 .setNegativeButton("Отмена", null)
                 .setNeutralButton("Сбросить", null).create();
@@ -87,11 +99,17 @@ final class SoundTuningDialog {
     }
 
     private void addControl(LinearLayout body, SoundTuning.Control control) {
+        android.view.View divider = new android.view.View(ui.context);
+        divider.setBackgroundColor(LINE);
+        ui.addFixed(body, divider, 1, 15);
         LinearLayout row = ui.row();
         row.addView(ui.text(control.title, 15, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
         TextView number = ui.text("", 14, Channel.SOUND.color, true);
-        row.addView(number);
-        ui.add(body, row, 16);
+        number.setTypeface(android.graphics.Typeface.MONOSPACE);
+        LinearLayout.LayoutParams numberSize = new LinearLayout.LayoutParams(-2, -2);
+        numberSize.leftMargin = ui.dp(8);
+        row.addView(number, numberSize);
+        ui.add(body, row, 12);
         SeekBar slider = new SeekBar(ui.context);
         slider.setMax((control.max - control.min) / control.step);
         slider.setProgress((saved.value(control) - control.min) / control.step);
@@ -119,7 +137,7 @@ final class SoundTuningDialog {
             case COPIES -> "При пропуске первой копии приёмник может собрать сообщение из следующих.";
             case TURNAROUND -> "Время на затухание эха после последнего пакета.";
         };
-        ui.add(body, ui.text(help, 12, MUTED, false), 0);
+        ui.add(body, ui.text(help, 13, MUTED, false), 0);
     }
 
     private int value(SoundTuning.Control control) {

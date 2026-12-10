@@ -14,7 +14,7 @@ import android.view.View;
 final class SignalArtwork {
     enum Mark {
         BEACON, QR, SOUND, FLASH, HYBRID, FILE, SEND, RECEIVE, HOME, HISTORY, METRICS,
-        CHECK, BACK, NEXT, ERROR, ATTACH, UP, DOWN, CLOSE, COPY, REPLY, TUNE
+        CHECK, BACK, NEXT, ERROR, ATTACH, UP, DOWN, CLOSE, COPY, REPLY, TUNE, SHIELD
     }
 
     static Mark mark(Channel channel) {
@@ -115,6 +115,18 @@ final class SignalArtwork {
                     line(c, 18, 16, 18, 8);
                 }
                 case CHECK -> line(c, 5, 12, 10, 17, 19, 7);
+                case SHIELD -> {
+                    path.rewind();
+                    path.moveTo(12, 3);
+                    path.lineTo(20, 6);
+                    path.lineTo(20, 12);
+                    path.quadTo(20, 17, 12, 21);
+                    path.quadTo(4, 17, 4, 12);
+                    path.lineTo(4, 6);
+                    path.close();
+                    c.drawPath(path, paint);
+                    line(c, 8.5f, 11.5f, 11, 14, 15.5f, 9);
+                }
                 case BACK -> line(c, 14.5f, 6, 8.5f, 12, 14.5f, 18);
                 case NEXT -> line(c, 9.5f, 6, 15.5f, 12, 9.5f, 18);
                 case ATTACH -> {

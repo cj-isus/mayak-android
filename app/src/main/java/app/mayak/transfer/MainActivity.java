@@ -258,6 +258,9 @@ public final class MainActivity extends ComponentActivity {
         ui = new Design(this);
         journal = new Journal(this);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        var barAppearance = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        barAppearance.setAppearanceLightStatusBars(false);
+        barAppearance.setAppearanceLightNavigationBars(false);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         getWindow().setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -273,6 +276,12 @@ public final class MainActivity extends ComponentActivity {
             code = state.getString("code", "");
             receiveMs = state.getLong("time");
             receiveId = state.getLong("entry");
+            samples = state.getBoolean("historySamples");
+            String filter = state.getString("historyChannel");
+            if (filter != null) historyFilter = Channel.valueOf(filter);
+            draftError = state.getString("draftError", "");
+            errorMessage = state.getString("errorMessage", "");
+            errorReceiving = state.getBoolean("errorReceiving");
             String uri = state.getString("savedUri");
             if (uri != null) savedUri = Uri.parse(uri);
             int[] counts = state.getIntArray("hybridCounts");
@@ -302,6 +311,13 @@ public final class MainActivity extends ComponentActivity {
             if (prior == Page.RESULT && incoming != null) { result(); return; }
             if (prior == Page.COMPOSE) { compose(); return; }
             if (prior == Page.RECEIVE) { receivePicker(); return; }
+            if (prior == Page.PREPARE || prior == Page.TRANSMIT) {
+                outgoing = draft();
+                prepare();
+                return;
+            }
+            if (prior == Page.LISTEN) { receivePicker(); return; }
+            if (prior == Page.ERROR) { failScreen(errorMessage, errorReceiving); return; }
             if (prior == Page.HISTORY) { history(false); return; }
             if (prior == Page.METRICS) { history(true); return; }
             if (prior == Page.PRIVACY) { privacy(); return; }
@@ -321,6 +337,11 @@ public final class MainActivity extends ComponentActivity {
         store(out, "incoming", incoming);
         out.putLong("time", receiveMs);
         out.putLong("entry", receiveId);
+        out.putBoolean("historySamples", samples);
+        if (historyFilter != null) out.putString("historyChannel", historyFilter.name());
+        out.putString("draftError", draftError);
+        out.putString("errorMessage", errorMessage);
+        out.putBoolean("errorReceiving", errorReceiving);
         if (page == Page.RESULT && mode == Channel.HYBRID) {
             out.putIntArray("hybridCounts", new int[]{hybridQrCount, hybridSoundCount, hybridRecoveredCount, hybridTotal});
         }
@@ -370,26 +391,29 @@ public final class MainActivity extends ComponentActivity {
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             Insets keyboard = insets.getInsets(WindowInsetsCompat.Type.ime());
-            view.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, keyboard.bottom));
+            int width = getResources().getConfiguration().screenWidthDp;
+            int gutter = ui.dp(Math.max(0, width - 640) / 2f);
+            view.setPadding(bars.left + gutter, bars.top, bars.right + gutter, Math.max(bars.bottom, keyboard.bottom));
             return insets;
         });
         LinearLayout header = ui.row();
         ui.inset(header, 18, 6);
         if (target == Page.HOME) {
-            View logo = new SignalArtwork.Icon(this, SignalArtwork.Mark.BEACON, GOLD, 20);
-            logo.setBackground(ui.card(0xff382919, 0xff5b4833, 9));
-            header.addView(logo, new LinearLayout.LayoutParams(ui.dp(33), ui.dp(33)));
+            ImageView logo = new ImageView(this);
+            logo.setImageResource(R.drawable.beacon_mark);
+            logo.setBackground(ui.card(0xff342a20, 0xff60472e, 12));
+            logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            header.addView(logo, new LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)));
         } else if (target != Page.HISTORY && target != Page.METRICS) {
             FrameLayout arrow = new FrameLayout(this);
             arrow.addView(new SignalArtwork.Icon(this, SignalArtwork.Mark.BACK, INK, 18),
                     new FrameLayout.LayoutParams(ui.dp(33), ui.dp(33), Gravity.CENTER));
             arrow.setBackground(ui.ripple(ui.card(PANEL, LINE, 12), 12));
-            arrow.setContentDescription("Назад");
-            arrow.setFocusable(true);
-            arrow.setOnClickListener(v -> back());
-            header.addView(arrow, new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
+            ui.action(arrow, "Назад", this::back);
+            header.addView(arrow, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
         }
         TextView titleView = ui.text(title, 19, INK, true);
+        ViewCompat.setAccessibilityHeading(titleView, true);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -2, 1);
         if (header.getChildCount() > 0) titleParams.leftMargin = ui.dp(11);
         if (subtitle == null) header.addView(titleView, titleParams);
@@ -416,6 +440,7 @@ public final class MainActivity extends ComponentActivity {
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         if (target == Page.HOME || target == Page.HISTORY || target == Page.METRICS) navigation();
         setContentView(root);
+        ViewCompat.setAccessibilityPaneTitle(root, title);
         ViewCompat.requestApplyInsets(root);
         stageStatus = progressText = micStatus = noiseStatus = dataStatus = opticalStatus = timer = null;
         hybridCamera = hybridSound = hybridBlocks = null;
@@ -437,7 +462,7 @@ public final class MainActivity extends ComponentActivity {
     private void navigation() {
         LinearLayout nav = ui.row();
         ui.inset(nav, 11, 5);
-        nav.setBackgroundColor(0xff152125);
+        nav.setBackgroundColor(NIGHT);
         View divider = new View(this);
         divider.setBackgroundColor(LINE);
         root.addView(divider, new LinearLayout.LayoutParams(-1, ui.dp(1)));
@@ -450,20 +475,19 @@ public final class MainActivity extends ComponentActivity {
             int ink = selected ? GOLD : MUTED;
             LinearLayout button = ui.col();
             button.setGravity(Gravity.CENTER);
-            button.setMinimumHeight(ui.dp(49));
+            button.setMinimumHeight(ui.dp(54));
             ui.inset(button, 3, 5);
-            button.setBackground(ui.ripple(ui.card(selected ? 0xff342a20 : Color.TRANSPARENT,
-                    selected ? 0xff49392a : 0, 12), 12));
-            button.addView(new SignalArtwork.Icon(this, marks[i], ink, 17),
-                    new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)));
-            TextView label = ui.text(titles[i], 11, ink, selected);
+            button.setBackground(ui.ripple(ui.card(Color.TRANSPARENT, 0, 14), 14));
+            View icon = new SignalArtwork.Icon(this, marks[i], ink, 20);
+            if (selected) icon.setBackground(ui.card(0xff3d3023, 0, 16));
+            button.addView(icon, new LinearLayout.LayoutParams(ui.dp(54), ui.dp(28)));
+            TextView label = ui.text(titles[i], 12, ink, selected);
             label.setGravity(Gravity.CENTER);
             label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             button.addView(label);
             button.setSelected(selected);
-            button.setContentDescription(titles[i]);
-            button.setFocusable(true);
-            button.setOnClickListener(v -> {
+            ui.action(button, titles[i], () -> {
+                if (item == page) return;
                 if (item == Page.HOME) home(); else history(item == Page.METRICS);
             });
             LinearLayout.LayoutParams pos = new LinearLayout.LayoutParams(0, -2, 1);
@@ -496,16 +520,17 @@ public final class MainActivity extends ComponentActivity {
     private LinearLayout info(String title, String note, int tone, int background, int border) {
         LinearLayout card = ui.tile(background, border, 14);
         ui.add(card, ui.text(title, 14, tone, true), 0);
-        if (note != null) ui.add(card, ui.text(note, 12, MUTED, false), 6);
+        if (note != null) ui.add(card, ui.text(note, 14, MUTED, false), 6);
         return card;
     }
 
     private void home() {
         endSession();
-        screen(Page.HOME, "Маяк", null);
-        FrameLayout banner = new FrameLayout(this);
-        banner.setBackground(ui.card(PANEL, LINE, 23));
-        banner.setForeground(ui.card(Color.TRANSPARENT, LINE, 23));
+        screen(Page.HOME, "Маяк", null, ui.text("Передача без сети", 13, MUTED, false));
+        LinearLayout copy = ui.col();
+        FrameLayout banner = ui.artworkPanel(copy);
+        banner.setBackground(ui.card(NIGHT, 0, 22));
+        banner.setForeground(ui.ripple(ui.card(Color.TRANSPARENT, 0xff51443b, 22), 22));
         banner.setClipToOutline(true);
         ImageView art = new ImageView(this);
         art.setImageResource(R.drawable.lens);
@@ -513,34 +538,77 @@ public final class MainActivity extends ComponentActivity {
         art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         banner.addView(art, new FrameLayout.LayoutParams(-1, -1));
         View fade = new View(this);
-        fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x00000000, 0x1611191d, 0xff11191d}));
+        fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xfa10191c, 0xc310191c, 0x1710191c}));
         banner.addView(fade, new FrameLayout.LayoutParams(-1, -1));
-        LinearLayout copy = ui.col();
-        ui.inset(copy, 17, 17);
-        TextView big = ui.text("Передача без сети", 27, INK, true);
-        big.setLetterSpacing(-.057f);
-        ui.add(copy, big, 0);
-        ui.add(copy, ui.text("QR-коды, звук и вспышки", 14, INK, false), 5);
+        ui.inset(copy, 20, 20);
+        copy.addView(insetIcon(SignalArtwork.Mark.SOUND, GOLD, 0xff382e25, 20),
+                new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)));
+        TextView big = ui.text("Звуковой чат", 29, INK, true);
+        big.setLetterSpacing(-.035f);
+        ui.add(copy, big, 18);
+        ui.add(copy, ui.text("Сообщения между\nтелефонами рядом", 15, INK, false), 5);
         banner.addView(copy, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        FrameLayout.LayoutParams open = new FrameLayout.LayoutParams(ui.dp(34), ui.dp(34), Gravity.TOP | Gravity.END);
+        open.setMargins(0, ui.dp(14), ui.dp(14), 0);
+        banner.addView(insetIcon(SignalArtwork.Mark.NEXT, INK, 0xff352e25, 16), open);
+        ui.action(banner, "Звуковой чат", this::openSoundChat);
         var configuration = getResources().getConfiguration();
-        int bannerHeight = configuration.screenWidthDp < 380 ? 128 : 148;
-        ui.addFixed(body, banner, Math.max(bannerHeight, Math.round(112 * configuration.fontScale)), 0);
-        ui.add(body, tileAction(SignalArtwork.Mark.SEND, "Отправить", "Файл, текст или код", GOLD, this::compose), 13);
-        ui.add(body, tileAction(SignalArtwork.Mark.RECEIVE, "Принять", "Выбрать способ приёма", PANEL, this::receivePicker), 9);
-        ui.add(body, tileAction(SignalArtwork.Mark.SOUND, "Звуковой чат", "Переписка по звуку",
-                Channel.SOUND.color, this::openSoundChat), 9);
-        ui.add(body, ui.button(getString(R.string.privacy_title), MUTED, Color.TRANSPARENT, this::privacy), 8);
+        banner.setMinimumHeight(ui.dp(configuration.screenWidthDp < 380 ? 165 : 190));
+        ui.add(body, banner, 4);
+        boolean sideBySide = configuration.screenWidthDp >= 360 && configuration.fontScale <= 1.15f;
+        LinearLayout actions = sideBySide ? ui.row() : ui.col();
+        LinearLayout send = homeAction(SignalArtwork.Mark.SEND, "Отправить", "Файл, текст или код", GOLD, sideBySide, this::compose);
+        LinearLayout receive = homeAction(SignalArtwork.Mark.RECEIVE, "Принять", "QR, звук и вспышки", MINT, sideBySide, this::receivePicker);
+        if (sideBySide) {
+            actions.setBaselineAligned(false);
+            actions.addView(send, new LinearLayout.LayoutParams(0, -1, 1));
+            LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -1, 1);
+            right.setMarginStart(ui.dp(10));
+            actions.addView(receive, right);
+        } else {
+            ui.add(actions, send, 0);
+            ui.add(actions, receive, 8);
+        }
+        ui.add(body, actions, 12);
+        body.addView(new View(this), new LinearLayout.LayoutParams(-1, ui.dp(18), 1));
+        LinearLayout privacy = ui.row();
+        ui.inset(privacy, 9, 8);
+        privacy.setMinimumHeight(ui.dp(48));
+        privacy.setBackground(ui.ripple(ui.card(Color.TRANSPARENT, 0, 12), 12));
+        privacy.addView(new SignalArtwork.Icon(this, SignalArtwork.Mark.SHIELD, MUTED, 18),
+                new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
+        TextView link = ui.text(getString(R.string.privacy_title), 14, MUTED, false);
+        LinearLayout.LayoutParams linkSize = new LinearLayout.LayoutParams(0, -2, 1);
+        linkSize.setMarginStart(ui.dp(9));
+        privacy.addView(link, linkSize);
+        privacy.addView(new SignalArtwork.Icon(this, SignalArtwork.Mark.NEXT, MUTED, 15),
+                new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
+        ui.action(privacy, getString(R.string.privacy_title), this::privacy);
+        ui.add(body, privacy, 0);
     }
 
     private void privacy() {
         screen(Page.PRIVACY, getString(R.string.privacy_title), null);
-        ui.add(body, ui.text(getString(R.string.privacy_intro), 16, INK, true), 0);
-        ui.add(body, info(getString(R.string.privacy_sensors_title), getString(R.string.privacy_sensors), INK, PANEL, LINE), 14);
-        ui.add(body, info(getString(R.string.privacy_transfer_title), getString(R.string.privacy_transfer), INK, PANEL, LINE), 10);
-        ui.add(body, info(getString(R.string.privacy_storage_title), getString(R.string.privacy_storage), INK, PANEL, LINE), 10);
-        ui.add(body, info(getString(R.string.privacy_registry_title), getString(R.string.privacy_registry), INK, PANEL, LINE), 10);
-        ui.add(body, info(getString(R.string.privacy_support_title), getString(R.string.privacy_support), INK, PANEL, LINE), 10);
+        TextView intro = ui.text(getString(R.string.privacy_intro), 17, INK, false);
+        intro.setLineSpacing(ui.dp(3), 1);
+        ui.add(body, intro, 3);
+        int[][] sections = {{R.string.privacy_sensors_title, R.string.privacy_sensors},
+                {R.string.privacy_transfer_title, R.string.privacy_transfer},
+                {R.string.privacy_storage_title, R.string.privacy_storage},
+                {R.string.privacy_registry_title, R.string.privacy_registry},
+                {R.string.privacy_support_title, R.string.privacy_support}};
+        for (int[] section : sections) {
+            View divider = new View(this);
+            divider.setBackgroundColor(LINE);
+            ui.addFixed(body, divider, 1, 20);
+            TextView subtitle = ui.text(getString(section[0]), 17, INK, true);
+            ViewCompat.setAccessibilityHeading(subtitle, true);
+            ui.add(body, subtitle, 15);
+            TextView paragraph = ui.text(getString(section[1]), 15, MUTED, false);
+            paragraph.setLineSpacing(ui.dp(4), 1);
+            ui.add(body, paragraph, 7);
+        }
     }
 
     private LinearLayout channelChip(Channel channel) {
@@ -565,33 +633,32 @@ public final class MainActivity extends ComponentActivity {
         return icon;
     }
 
-    private LinearLayout tileAction(SignalArtwork.Mark glyph, String title, String subtitle, int color, Runnable action) {
-        int ink = color == GOLD ? DARK : INK;
-        LinearLayout row = ui.row();
-        row.setBackground(ui.ripple(color == GOLD ? ui.surface(0xffffd29e, 0xffffbc76, GOLD, 16) :
-                ui.surface(0xff203239, PANEL, LINE, 16), 16));
-        row.setMinimumHeight(ui.dp(62));
-        ui.inset(row, 11, 8);
-        View icon = insetIcon(glyph, color == GOLD ? DARK : MINT, color == GOLD ? 0xffeba966 : 0xff25423a, 19);
-        row.addView(icon, new LinearLayout.LayoutParams(ui.dp(35), ui.dp(35)));
+    private LinearLayout homeAction(SignalArtwork.Mark glyph, String title, String subtitle, int color,
+                                    boolean sideBySide, Runnable action) {
+        LinearLayout card = sideBySide ? ui.col() : ui.row();
+        boolean send = glyph == SignalArtwork.Mark.SEND;
+        card.setBackground(ui.ripple(ui.card(send ? 0xff2e2a24 : 0xff1a302c,
+                send ? 0xff564534 : 0xff355047, 18), 18));
+        ui.inset(card, 15, 15);
+        card.addView(insetIcon(glyph, color, send ? 0xff483a29 : 0xff28473c, 22),
+                new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)));
         LinearLayout copy = ui.col();
-        ui.add(copy, ui.text(title, 16, ink, true), 0);
-        ui.add(copy, ui.text(subtitle, 12, color == GOLD ? 0xff604535 : MUTED, false), 3);
-        LinearLayout.LayoutParams text = new LinearLayout.LayoutParams(0, -2, 1);
-        text.leftMargin = ui.dp(10);
-        row.addView(copy, text);
-        row.addView(new SignalArtwork.Icon(this, SignalArtwork.Mark.NEXT, ink, 16),
-                new LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)));
-        row.setContentDescription(title);
-        row.setFocusable(true);
-        row.setOnClickListener(v -> action.run());
-        return row;
+        ui.add(copy, ui.text(title, 18, INK, true), 0);
+        ui.add(copy, ui.text(subtitle, 13, MUTED, false), 4);
+        if (sideBySide) ui.add(card, copy, 14);
+        else {
+            LinearLayout.LayoutParams text = new LinearLayout.LayoutParams(0, -2, 1);
+            text.setMarginStart(ui.dp(13));
+            card.addView(copy, text);
+        }
+        ui.action(card, title, action);
+        return card;
     }
 
     private void compose() {
         endSession();
         screen(Page.COMPOSE, "Отправить", null);
-        heading("Что передаём?", "Выберите данные и подходящий способ.");
+        heading("Что передаём?", "Выберите содержимое, затем способ передачи.");
         ui.add(body, segments(new String[]{"Файл", "Текст", "Код"}, kind.ordinal(), selected -> {
             kind = Protocol.Kind.values()[selected];
             draftError = "";
@@ -603,25 +670,40 @@ public final class MainActivity extends ComponentActivity {
         if (kind == Protocol.Kind.FILE) {
             if (file != null) ui.add(body, payloadCard(file), 12);
             TextView choose = ui.button(loadingFile ? "Читаем файл…" : file == null ? "Выбрать файл" : "Заменить файл",
-                    INK, PANEL, () -> pickDocument.launch(new String[]{"*/*"}));
+                    file == null ? GOLD : INK, PANEL, () -> {
+                        try {
+                            pickDocument.launch(new String[]{"*/*"});
+                        } catch (android.content.ActivityNotFoundException unavailable) {
+                            draftError = "На телефоне нет приложения для выбора файлов.";
+                            compose();
+                        }
+                    });
             choose.setEnabled(!loadingFile);
             ui.add(body, choose, 10);
-            ui.add(body, ui.text("Файл до 64 КиБ · исходное содержимое", 12, MUTED, false), 6);
+            ui.add(body, ui.text("До 64 КиБ по QR или по QR со звуком. Только звуком — до 256 Б.", 13, MUTED, false), 7);
         } else {
             input = new EditText(this);
             boolean hex = kind == Protocol.Kind.CODE;
+            input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | (hex
+                    ? android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    : android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES));
             input.setSingleLine(hex);
-            input.setGravity(Gravity.TOP | Gravity.START);
+            input.setGravity((hex ? Gravity.CENTER_VERTICAL : Gravity.TOP) | Gravity.START);
+            if (hex) input.setTypeface(Typeface.MONOSPACE);
+            input.setTextSize(hex ? 23 : 17);
             input.setTextColor(INK);
             input.setHintTextColor(MUTED);
-            input.setHint(hex ? "Например, A5" : "Короткое сообщение");
-            input.setContentDescription(hex ? "Две шестнадцатеричные цифры" : "Текст сообщения");
+            input.setHint(hex ? "Код, например A5" : "Текст сообщения");
             input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(hex ? 2 : Protocol.MAX_FILE)});
-            input.setBackground(ui.card(PANEL, LINE, 14));
+            android.graphics.drawable.StateListDrawable inputSurface = new android.graphics.drawable.StateListDrawable();
+            inputSurface.addState(new int[]{android.R.attr.state_focused}, ui.card(PANEL, GOLD, 14));
+            inputSurface.addState(new int[0], ui.card(PANEL, LINE, 14));
+            input.setBackground(inputSurface);
             ui.inset(input, 13, 11);
             input.setMinLines(hex ? 1 : 3);
+            input.setMaxLines(hex ? 1 : 6);
             input.setText(hex ? code : text);
-            count = ui.text("", 12, MUTED, false);
+            count = ui.text("", 13, MUTED, false);
             ui.add(body, input, 12);
             ui.add(body, count, 6);
         }
@@ -642,31 +724,49 @@ public final class MainActivity extends ComponentActivity {
         Runnable updateNext = () -> {
             next.setEnabled(!loadingFile && choices.getChildAt(mode.ordinal()).isEnabled());
             next.setAlpha(next.isEnabled() ? 1f : .42f);
-            next.setBackground(ui.ripple(ui.card(mode.color, 0, 14), 14));
-            next.setText(switch (mode) {
+            String title = switch (mode) {
                 case QR -> "Продолжить по QR";
                 case SOUND -> "Продолжить со звуком";
                 case FLASH -> "Продолжить со вспышками";
                 case HYBRID -> "Продолжить с QR и звуком";
-            });
+            };
+            if (!title.contentEquals(next.getText())) {
+                next.setText(title);
+                next.setBackground(ui.ripple(ui.card(mode.color, 0, 14), 14));
+            }
         };
+        boolean hasFlash = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                ? HardwareSession.torchId(this) != null : getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH);
+        for (Channel channel : Channel.values()) {
+            ui.add(choices, method(channel, () -> {
+                mode = channel;
+                choices.select(mode, true);
+                updateNext.run();
+            }), 7);
+        }
         Runnable update = () -> {
             Protocol.Payload candidate = draft();
-            if (candidate != null && !mode.supports(candidate)) mode = Channel.QR;
-            if (sizeLabel != null) sizeLabel.setText(kind == Protocol.Kind.CODE ?
-                    "Две цифры от 0–9 или A–F · 1 Б" : Measures.size(text.getBytes(StandardCharsets.UTF_8).length) + " · UTF-8");
-            choices.removeAllViews();
+            if (candidate != null && (!mode.supports(candidate) || (mode == Channel.FLASH && !hasFlash))) mode = Channel.QR;
+            if (sizeLabel != null) {
+                boolean hex = kind == Protocol.Kind.CODE;
+                boolean invalid = hex ? !code.matches("[0-9a-fA-F]{0,2}") : candidate == null && !text.isEmpty();
+                int bytes = hex ? 0 : candidate == null ? text.getBytes(StandardCharsets.UTF_8).length : candidate.bytes.length;
+                String caption = hex ? (invalid ? "Используйте цифры 0–9 и буквы A–F." :
+                        candidate == null ? "Два знака из диапазонов 0–9 и A–F" : "Код готов · 1 Б")
+                        : (invalid ? "Лимит 64 КиБ превышен · " : "") + Measures.size(bytes) + " · UTF-8";
+                sizeLabel.setText(caption);
+                sizeLabel.setTextColor(invalid ? ERROR : MUTED);
+            }
             for (Channel channel : Channel.values()) {
-                boolean enabled = channel.supports(candidate) && (channel != Channel.FLASH ||
-                        getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH));
-                String reason = candidate == null ? channel.hint : !enabled ?
-                        channel == Channel.FLASH ? (candidate.kind != Protocol.Kind.CODE ? "Для кода длиной 1 Б" : "Фонарик недоступен") :
-                                "Допустимый размер для звука — до 256 Б" : channel.hint;
-                ui.add(choices, method(channel, enabled, reason, () -> {
-                    mode = channel;
-                    choices.select(mode, true);
-                    updateNext.run();
-                }), 7);
+                boolean enabled = channel.supports(candidate) && (channel != Channel.FLASH || hasFlash);
+                String reason = switch (channel) {
+                    case FLASH -> !hasFlash ? "Задний фонарик недоступен" : kind != Protocol.Kind.CODE
+                            ? "Доступно для кода длиной 1 Б" : channel.route;
+                    case SOUND -> candidate != null && !channel.supports(candidate)
+                            ? "Превышен лимит звука · до 256 Б" : channel.route;
+                    default -> channel.route;
+                };
+                ((ModePicker.Option) choices.getChildAt(channel.ordinal())).availability(enabled, reason);
             }
             choices.select(choices.getChildAt(mode.ordinal()).isEnabled() ? mode : null, false);
             updateNext.run();
@@ -694,37 +794,10 @@ public final class MainActivity extends ComponentActivity {
         return new Protocol.Payload(kind, "Сообщение", bytes);
     }
 
-    private LinearLayout method(Channel channel, boolean enabled, String hint, Runnable select) {
-        LinearLayout row = ui.row();
+    private ModePicker.Option method(Channel channel, Runnable select) {
         int tint = channel.color;
-        GradientDrawable shape = ui.card(PANEL, LINE, 14);
-        row.setBackground(enabled ? ui.ripple(shape, 14) : shape);
-        ui.inset(row, 11, 10);
-        row.setMinimumHeight(ui.dp(62));
-        View glyph = insetIcon(SignalArtwork.mark(channel), tint, SignalArtwork.tint(tint, 23), 18);
-        row.addView(glyph, new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34)));
-        LinearLayout label = ui.col();
-        ui.add(label, ui.text(channel.label, 14, INK, true), 0);
-        ui.add(label, ui.text(channel.route + "\n" + hint, 11, MUTED, false), 3);
-        LinearLayout.LayoutParams pos = new LinearLayout.LayoutParams(0, -2, 1);
-        pos.leftMargin = ui.dp(9);
-        row.addView(label, pos);
-        if (!enabled) {
-            TextView state = ui.text("Недоступен", 10, MUTED, true);
-            state.setBackground(ui.card(0xff253239, 0, 6));
-            ui.inset(state, 6, 4);
-            row.addView(state);
-        } else {
-            row.addView(new SignalArtwork.Icon(this, SignalArtwork.Mark.NEXT, tint, 14),
-                    new LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)));
-        }
-        if (enabled) {
-            row.setFocusable(true);
-            row.setOnClickListener(v -> select.run());
-        }
-        row.setEnabled(enabled);
-        row.setContentDescription(channel.label + ". " + hint + (enabled ? "" : ". Недоступен"));
-        return row;
+        return new ModePicker.Option(ui, channel,
+                insetIcon(SignalArtwork.mark(channel), tint, SignalArtwork.tint(tint, 24), 19), select);
     }
 
     private View segments(String[] segments, int selected, java.util.function.IntConsumer select) {
@@ -737,7 +810,7 @@ public final class MainActivity extends ComponentActivity {
             TextView segment = ui.button(segments[i], i == selected ? GOLD : MUTED,
                     i == selected ? 0xff384234 : Color.TRANSPARENT, () -> select.accept(index));
             segment.setTextSize(12);
-            segment.setMinHeight(ui.dp(43));
+            segment.setMinHeight(ui.dp(48));
             segment.setSelected(i == selected);
             if (scrollable) {
                 segment.setSingleLine(true);
@@ -750,6 +823,9 @@ public final class MainActivity extends ComponentActivity {
         scroll.setFillViewport(true);
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.addView(group, new FrameLayout.LayoutParams(-2, -2));
+        if (selected >= 0 && selected < group.getChildCount()) {
+            scroll.post(() -> scroll.scrollTo(Math.max(0, group.getChildAt(selected).getRight() - scroll.getWidth()), 0));
+        }
         return scroll;
     }
 
@@ -788,17 +864,17 @@ public final class MainActivity extends ComponentActivity {
         screen(Page.PREPARE, "Подготовка", mode);
         switch (mode) {
             case QR -> {
-                heading("Файл на экране", "На втором телефоне выберите «Принять» → «QR-коды».");
+                heading("Передать по QR", "На втором телефоне откройте «Принять» и выберите «QR-коды».");
                 ui.add(body, payloadCard(outgoing), 13);
                 ui.add(body, info("Экран → камера", "Держите QR-код в рамке до подтверждения на телефоне получателя.",
                         GOLD, PANEL, LINE), 10);
                 footer("Показать QR-коды", GOLD, this::transmit, "Сменить способ", this::compose);
             }
             case SOUND -> {
-                heading("Передать звуком", "Положите телефоны рядом, динамиком к микрофону.");
+                heading("Передать звуком", "Включите приём звука на втором телефоне и положите его рядом.");
                 ui.add(body, payloadCard(outgoing), 13);
                 ui.add(body, soundProfiles(), 10);
-                ui.add(body, info("Выход · динамик телефона", "Отсоедините наушники. Сначала откройте приём звука на втором телефоне.",
+                ui.add(body, info("Динамик телефона", "Отключите наушники. Сигнал повторяется, пока идёт передача.",
                         mode.color, AUDIO_PANEL, 0xff514764), 10);
                 footer("Воспроизвести сигнал", mode.color, this::transmit, "Сменить способ", this::compose);
             }
@@ -836,7 +912,26 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void transmit() {
+        transmitScreen(mode, outgoing);
+        startSession();
+        HardwareSession active = session;
+        if (mode == Channel.QR || mode == Channel.HYBRID) {
+            WindowManager.LayoutParams attributes = getWindow().getAttributes();
+            attributes.screenBrightness = .94f;
+            getWindow().setAttributes(attributes);
+            if (mode == Channel.HYBRID) active.sendHybrid(outgoing);
+            else active.sendQr(outgoing);
+        } else if (mode == Channel.SOUND) {
+            active.sendSound(outgoing, soundProfile, SoundTuning.load(this, soundProfile));
+        } else {
+            active.sendFlash(outgoing.bytes[0], false);
+        }
+    }
+
+    void transmitScreen(Channel channel, Protocol.Payload payload) {
         endSession();
+        mode = channel;
+        outgoing = payload;
         probeInFlight = false;
         screen(Page.TRANSMIT, "Отправка", mode);
         switch (mode) {
@@ -844,29 +939,29 @@ public final class MainActivity extends ComponentActivity {
                 boolean hybrid = mode == Channel.HYBRID;
                 heading(hybrid ? "Передаём по QR и звуку" : "Покажите QR-коды",
                         "Наведите камеру второго телефона на этот экран.");
-                FrameLayout signal = new FrameLayout(this);
+                LinearLayout content = ui.col();
+                FrameLayout signal = ui.artworkPanel(content);
                 signal.setBackground(ui.surface(0xff282820, 0xff192325, 0xff695640, 22));
                 signal.setClipToOutline(true);
                 signal.addView(new SignalArtwork.Rings(this, GOLD, false), new FrameLayout.LayoutParams(-1, -1));
-                LinearLayout content = ui.col();
                 content.setGravity(Gravity.CENTER_HORIZONTAL);
-                ui.inset(content, 12, 15);
+                ui.inset(content, 12, 14);
                 qrImage = new ImageView(this);
                 qrImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 qrImage.setContentDescription("QR-код передачи");
-                qrImage.setBackground(ui.card(Color.WHITE, 0, 10));
-                qrImage.setClipToOutline(true);
-                qrImage.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3));
-                content.addView(qrImage, new LinearLayout.LayoutParams(ui.dp(195), ui.dp(195)));
-                stageStatus = ui.label("Готовим кадры…", GOLD);
+                qrImage.setBackgroundColor(Color.WHITE);
+                int qrSide = ui.dp(Math.min(284, Math.min(getResources().getConfiguration().screenWidthDp - 72,
+                        Math.max(168, getResources().getConfiguration().screenHeightDp / 2))));
+                content.addView(qrImage, new LinearLayout.LayoutParams(qrSide, qrSide));
+                stageStatus = ui.text("Готовим кадры…", 14, GOLD, true);
                 stageStatus.setGravity(Gravity.CENTER);
                 ui.add(content, stageStatus, 12);
                 signal.addView(content, new FrameLayout.LayoutParams(-1, -2));
-                ui.addFixed(body, signal, 255, 13);
+                ui.add(body, signal, 13);
                 if (hybrid) hybridPanel(false);
             }
             case SOUND -> {
-                heading("Звучит сигнал", soundProfile.label + " · " + soundProfile.hint);
+                heading("Передаём звуком", soundProfile.label + " · " + soundHint(soundProfile));
                 audioPanel(false);
             }
             case FLASH -> {
@@ -898,10 +993,12 @@ public final class MainActivity extends ComponentActivity {
         if (mode == Channel.SOUND) {
             LinearLayout playback = ui.tile(PANEL, LINE, 15);
             LinearLayout elapsed = ui.row();
-            elapsed.addView(ui.text("С начала воспроизведения", 12, MUTED, false), new LinearLayout.LayoutParams(0, -2, 1));
-            timer = ui.text("0,00 с", 14, mode.color, true);
+            elapsed.addView(ui.text("Время передачи", 14, MUTED, false), new LinearLayout.LayoutParams(0, -2, 1));
+            timer = ui.text("0:00", 16, mode.color, true);
+            timer.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
             elapsed.addView(timer);
             ui.add(playback, elapsed, 0);
+            ui.add(playback, ui.text("Блоки повторяются. Остановите звук, когда получатель подтвердит приём.", 13, MUTED, false), 6);
             ui.add(body, playback, 10);
         } else {
             ui.add(body, ui.text("Подтверждение результата появится у получателя.", 12, MUTED, false), 10);
@@ -913,20 +1010,7 @@ public final class MainActivity extends ComponentActivity {
             case HYBRID -> "Остановить передачу";
         };
         footer(stop,
-                mode == Channel.QR ? PANEL : mode.color, this::transmitDone, null, null);
-        startSession();
-        HardwareSession active = session;
-        if (mode == Channel.QR || mode == Channel.HYBRID) {
-            WindowManager.LayoutParams attributes = getWindow().getAttributes();
-            attributes.screenBrightness = .94f;
-            getWindow().setAttributes(attributes);
-            if (mode == Channel.HYBRID) active.sendHybrid(outgoing);
-            else active.sendQr(outgoing);
-        } else if (mode == Channel.SOUND) {
-            active.sendSound(outgoing, soundProfile, SoundTuning.load(this, soundProfile));
-        } else {
-            active.sendFlash(outgoing.bytes[0], false);
-        }
+                mode == Channel.QR ? PANEL : mode.color, this::transmitStopped, null, null);
     }
 
     private void receivePicker() {
@@ -938,16 +1022,28 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout accessCard = ui.tile(PANEL, LINE, 14);
         TextView accessTitle = ui.text("", 14, mode.color, true);
         ui.add(accessCard, accessTitle, 0);
-        ui.add(accessCard, ui.text("Системный запрос появится при первом запуске приёма.", 12, MUTED, false), 6);
+        TextView accessNote = ui.text("", 13, MUTED, false);
+        ui.add(accessCard, accessNote, 6);
         ui.add(body, accessCard, 12);
         TextView primary = footer("", mode.color, this::beginListening, "Звуковой чат", this::openSoundChat);
         View chatAction = body.getChildAt(body.getChildCount() - 1);
         Runnable render = () -> {
+            boolean ready = switch (mode) {
+                case HYBRID -> hasHybridPermissions();
+                case SOUND -> checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+                default -> checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+            };
             accessTitle.setText(switch (mode) {
-                case SOUND -> "Для звука нужен микрофон";
-                case HYBRID -> "Для приёма нужны камера и микрофон";
-                default -> "Для приёма нужна камера";
+                case SOUND -> ready ? "Микрофон доступен" : "Разрешите доступ к микрофону";
+                case HYBRID -> ready ? "Камера и микрофон доступны" : "Нужен доступ к камере и микрофону";
+                default -> ready ? "Камера доступна" : "Разрешите доступ к камере";
             });
+            accessNote.setText(ready ? switch (mode) {
+                case QR -> "Наведите камеру на QR-код отправителя.";
+                case HYBRID -> "Наведите камеру на QR-код и держите микрофон рядом с динамиком отправителя.";
+                case SOUND -> "Поднесите микрофон к динамику отправителя. Профиль определится автоматически.";
+                case FLASH -> "Наведите камеру на фонарик отправителя.";
+            } : "Нажмите кнопку ниже и подтвердите разрешение в окне Android.");
             accessTitle.setTextColor(mode.color);
             primary.setText(switch (mode) {
                 case SOUND -> "Открыть микрофон";
@@ -959,11 +1055,13 @@ public final class MainActivity extends ComponentActivity {
             updateBadge(mode);
         };
         for (Channel channel : Channel.values()) {
-            ui.add(choices, method(channel, true, channel.hint, () -> {
+            ModePicker.Option row = method(channel, () -> {
                 mode = channel;
                 choices.select(mode, true);
                 render.run();
-            }), 10);
+            });
+            row.availability(true, channel.route);
+            ui.add(choices, row, 7);
         }
         choices.select(mode, false);
         render.run();
@@ -971,14 +1069,20 @@ public final class MainActivity extends ComponentActivity {
 
     private View soundProfiles() { return soundProfiles(false); }
 
+    private String soundHint(SoundProfile profile) {
+        if (profile != SoundProfile.ULTRA) return profile.hint;
+        return SoundTuning.load(this, profile).highBand() ? "22,13–22,83 кГц · повышенная полоса"
+                : "20,63–21,33 кГц · основная полоса";
+    }
+
     private View soundProfiles(boolean compact) {
         LinearLayout panel = compact ? ui.col() : ui.tile(AUDIO_PANEL, 0xff514764, 16);
         if (compact) panel.setBackground(ui.card(PANEL, 0, 14));
-        else ui.add(panel, ui.label("ПРОФИЛЬ ОТПРАВКИ", Channel.SOUND.color), 0);
         LinearLayout choices = ui.row();
+        LinearLayout secondRow = compact ? null : ui.row();
         SoundProfile[] profiles = {SoundProfile.ULTRA, SoundProfile.QUIET, SoundProfile.FAST, SoundProfile.ROBUST};
         TextView[] buttons = new TextView[profiles.length];
-        TextView hint = ui.text("", 12, MUTED, false);
+        TextView hint = ui.text("", 13, INK, false);
         Runnable update = () -> {
             for (int i = 0; i < profiles.length; i++) {
                 boolean selected = profiles[i] == soundProfile;
@@ -986,26 +1090,26 @@ public final class MainActivity extends ComponentActivity {
                 buttons[i].setTextColor(selected ? DARK : compact ? MUTED : INK);
                 int fill = selected ? Channel.SOUND.color : PANEL;
                 buttons[i].setBackground(ui.ripple(ui.card(fill, compact ? 0 : LINE, 10), 10));
+                String profileHint = soundHint(profiles[i]);
+                buttons[i].setTooltipText(profileHint);
+                buttons[i].setContentDescription(profiles[i].label + ". " + profileHint);
             }
-            if (!compact) hint.setText(soundProfile.hint);
+            if (!compact) hint.setText(soundHint(soundProfile));
         };
         for (int i = 0; i < profiles.length; i++) {
             SoundProfile profile = profiles[i];
             TextView button = ui.button(profile.label, INK, PANEL, () -> {
                 soundProfile = profile;
+                if (compact && chat != null) chat.spectrum.profile(profile);
                 update.run();
             });
-            button.setTextSize(12);
-            if (compact) {
-                button.setMinHeight(ui.dp(48));
-                button.setTooltipText(profile.hint);
-                button.setContentDescription(profile.label + ". " + profile.hint);
-            }
-            ui.inset(button, 3, 7);
-            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(0, -1,
-                    compact && profile == SoundProfile.ROBUST ? 1.25f : 1f);
-            if (i > 0) position.leftMargin = ui.dp(4);
-            choices.addView(button, position);
+            button.setTextSize(compact ? 13 : 14);
+            button.setMinHeight(ui.dp(48));
+            button.setSingleLine(compact);
+            ui.inset(button, compact ? 7 : 6, 8);
+            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(compact ? -2 : 0, -2, 1);
+            if (compact ? i > 0 : i % 2 == 1) position.leftMargin = ui.dp(4);
+            (compact || i < 2 ? choices : secondRow).addView(button, position);
             buttons[i] = button;
         }
         FrameLayout tune = new FrameLayout(this);
@@ -1022,11 +1126,36 @@ public final class MainActivity extends ComponentActivity {
                 if (bytes.length <= Protocol.MAX_SOUND) sample = new Protocol.Payload(Protocol.Kind.TEXT, "Сообщение", bytes);
             }
             tuningDialog = new SoundTuningDialog(ui, soundProfile, compact, sample).show();
-            tuningDialog.setOnDismissListener(d -> tuningDialog = null);
+            tuningDialog.setOnDismissListener(d -> {
+                tuningDialog = null;
+                update.run();
+            });
         });
-        choices.addView(tune, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
-        ui.add(panel, choices, compact ? 0 : 8);
-        if (!compact) ui.add(panel, hint, 7);
+        LinearLayout top = ui.row();
+        if (compact) {
+            HorizontalScrollView strip = new HorizontalScrollView(this);
+            strip.setHorizontalScrollBarEnabled(false);
+            strip.setFillViewport(true);
+            strip.addView(choices, new FrameLayout.LayoutParams(-2, -2));
+            top.addView(strip, new LinearLayout.LayoutParams(0, -2, 1));
+            strip.post(() -> {
+                for (TextView button : buttons) {
+                    if (button.isSelected()) {
+                        strip.scrollTo(Math.max(0, button.getRight() - strip.getWidth()), 0);
+                        break;
+                    }
+                }
+            });
+        } else {
+            top.addView(ui.text("Профиль звука", 16, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        top.addView(tune, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
+        ui.add(panel, top, 0);
+        if (!compact) {
+            ui.add(panel, choices, 2);
+            ui.add(panel, secondRow, 4);
+            ui.add(panel, hint, 9);
+        }
         update.run();
         return panel;
     }
@@ -1050,6 +1179,7 @@ public final class MainActivity extends ComponentActivity {
             else chatQuote = "";
             refreshChatAccessory(false);
         }, this::sendChat, this::chatSeen);
+        chat.spectrum.profile(soundProfile);
         for (ChatEntry entry : chatLog) addChatLine(entry, false, false);
         chat.goToEnd(false);
         refreshChatAccessory(false);
@@ -1282,9 +1412,9 @@ public final class MainActivity extends ComponentActivity {
         didHaptic = false;
         hybridQrCount = hybridSoundCount = hybridRecoveredCount = hybridTotal = 0;
         if (mode == Channel.SOUND) {
-            heading("Слушаем сигнал", "Приём определяет звуковой профиль автоматически. Держите телефоны рядом.");
+            heading("Слушаем сигнал", "Держите микрофон рядом с динамиком отправителя. Профиль определится автоматически.");
             audioPanel(true);
-            progressCard("Звуковые блоки");
+            progressCard("Ждём первый звуковой блок");
         } else if (mode == Channel.HYBRID) {
             heading("Принимаем QR и звук", "Держите QR в рамке и микрофон рядом с динамиком.");
         } else {
@@ -1318,7 +1448,7 @@ public final class MainActivity extends ComponentActivity {
             } else {
                 ui.addFixed(body, view, mode == Channel.HYBRID ? 212 : 236, 13);
                 if (mode == Channel.HYBRID) hybridPanel(true);
-                progressCard(mode == Channel.HYBRID ? getString(R.string.hybrid_waiting) : "Собираем файл");
+                progressCard(mode == Channel.HYBRID ? getString(R.string.hybrid_waiting) : "Ждём первый QR-код");
             }
         }
         footer("Отменить приём", PANEL, () -> {
@@ -1330,7 +1460,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void progressCard(String label) {
         LinearLayout p = ui.tile(GOOD_PANEL, 0xff39534a, 15);
-        progressText = ui.text(label, 14, INK, true);
+        progressText = ui.text(label, 15, INK, true);
         packetBar = new Design.Meter(this, MINT, false);
         packetBar.segments(0, 12);
         ui.add(p, progressText, 0);
@@ -1408,25 +1538,25 @@ public final class MainActivity extends ComponentActivity {
     private void audioPanel(boolean receive) {
         LinearLayout audio = ui.tile(AUDIO_PANEL, 0xff514764, 18);
         audio.setBackground(ui.surface(0xff2a2940, 0xff1b202c, 0xff514764, 18));
-        stageStatus = ui.label(receive ? "Включаем микрофон…" : "Готовим сигнал…", Channel.SOUND.color);
+        stageStatus = ui.text(receive ? "Включаем микрофон…" : "Готовим сигнал…", 15, Channel.SOUND.color, true);
         ui.add(audio, stageStatus, 0);
         wave = new Design.Meter(this, Channel.SOUND.color, true);
         wave.setBackground(ui.card(0xff1c202d, 0, 10));
         wave.setClipToOutline(true);
         ui.addFixed(audio, wave, receive ? 105 : 127, 10);
         if (receive) {
-            micStatus = ui.text("Вход микрофона", 11, MUTED, false);
+            micStatus = ui.text("Уровень микрофона", 13, MUTED, false);
             micBar = new Design.Meter(this, Channel.SOUND.color, false);
-            noiseStatus = ui.text("Фоновый уровень", 11, MUTED, false);
+            noiseStatus = ui.text("Фоновый шум", 13, MUTED, false);
             noiseBar = new Design.Meter(this, ERROR, false);
-            dataStatus = ui.text("Тоны передачи · ждём блок", 11, MUTED, false);
+            dataStatus = ui.text("Данные пока не распознаны", 13, MUTED, false);
             ui.add(audio, micStatus, 8);
             ui.addFixed(audio, micBar, 7, 4);
-            ui.add(audio, dataStatus, 8);
             ui.add(audio, noiseStatus, 8);
             ui.addFixed(audio, noiseBar, 7, 4);
+            ui.add(audio, dataStatus, 10);
         } else {
-            ui.add(audio, ui.text("Сигнал на выходе динамика", 11, MUTED, false), 7);
+            ui.add(audio, ui.text("Уровень выходного сигнала", 13, MUTED, false), 7);
         }
         ui.add(body, audio, 13);
     }
@@ -1438,7 +1568,14 @@ public final class MainActivity extends ComponentActivity {
 
     HardwareSession.Events sessionEvents(long started) {
         return new HardwareSession.Events() {
-            @Override public void qr(Bitmap bitmap) { if (qrImage != null) qrImage.setImageBitmap(bitmap); }
+            private long lastElapsedSecond = -1;
+
+            @Override public void qr(Bitmap bitmap) {
+                if (qrImage == null) return;
+                android.graphics.drawable.BitmapDrawable frame = new android.graphics.drawable.BitmapDrawable(getResources(), bitmap);
+                frame.setFilterBitmap(false);
+                qrImage.setImageDrawable(frame);
+            }
             @Override public void lane(Protocol.Carrier carrier, boolean available, String message) {
                 TextView status = carrier == Protocol.Carrier.QR ?
                         (page == Page.TRANSMIT ? stageStatus : hybridCamera) : hybridSound;
@@ -1460,14 +1597,18 @@ public final class MainActivity extends ComponentActivity {
                 if (direct > 0) firstHaptic();
             }
             @Override public void progress(int current, int total, String label) {
-                if (stageStatus != null) stageStatus.setText(label);
-                if (progressText != null) progressText.setText(total > 0 ? label + " · " + current + " из " + total : label);
+                if (stageStatus != null && (page == Page.TRANSMIT || total == 0)) stageStatus.setText(label);
+                if (progressText != null && (total > 0 || mode != Channel.SOUND))
+                    progressText.setText(total > 0 ? label + " · " + current + " из " + total : label);
                 if (opticalStatus != null && total == 0) opticalStatus.setText(label);
                 if (packetBar != null) packetBar.segments(current, total == 0 ? 12 : total);
                 if (opticalBits != null && page == Page.TRANSMIT) {
                     opticalBits.update(current, (outgoing.bytes[0] & 0xff) >>> (8 - current));
                 }
-                if (dataStatus != null && current > 0) dataStatus.setText("Тоны передачи · блок распознан");
+                if (dataStatus != null && current > 0) {
+                    dataStatus.setText("Данные распознаны");
+                    dataStatus.setTextColor(MINT);
+                }
                 if (page == Page.LISTEN && current > 0 && !didHaptic) {
                     if (mode == Channel.QR && reticle != null) reticle.pulse();
                     firstHaptic();
@@ -1477,9 +1618,13 @@ public final class MainActivity extends ComponentActivity {
                 if (wave != null) wave.wave(levels);
                 if (micBar != null) micBar.segments(Math.round(volume * 12), 12);
                 if (noiseBar != null) noiseBar.segments(Math.round(noise * 12), 12);
-                if (micStatus != null) micStatus.setText("Вход микрофона · " + (volume < .025f ? "тихо" : "есть звук"));
-                if (noiseStatus != null) noiseStatus.setText("Фоновый уровень · " + (noise < .2f ? "низкий" : "повышенный"));
-                if (timer != null) timer.setText(Measures.time(SystemClock.uptimeMillis() - started));
+                if (micStatus != null) micStatus.setText(volume < .025f ? "Микрофон · тихо" : "Микрофон · есть звук");
+                if (noiseStatus != null) noiseStatus.setText(noise < .2f ? "Фоновый шум · низкий" : "Фоновый шум · повышенный");
+                long seconds = (SystemClock.uptimeMillis() - started) / 1000;
+                if (timer != null && seconds != lastElapsedSecond) {
+                    lastElapsedSecond = seconds;
+                    timer.setText(String.format(RU, "%d:%02d", seconds / 60, seconds % 60));
+                }
             }
             @Override public void optical(float contrast, boolean pulse, int count, int prefix, boolean corrupted) {
                 if (opticalStatus != null) opticalStatus.setText(corrupted ? "Код повреждён · повторите передачу" :
@@ -1584,9 +1729,24 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void transmitDone() {
+        transmissionSummary("Передача завершена", "Результат приёма появится на втором телефоне.");
+    }
+
+    private void transmitStopped() {
+        String title = switch (mode) {
+            case QR -> "Показ QR завершён";
+            case SOUND -> "Звук остановлен";
+            case FLASH -> "Вспышки остановлены";
+            case HYBRID -> "Передача остановлена";
+        };
+        transmissionSummary(title, "Проверьте результат на втором телефоне. Если данные пришли не полностью, повторите передачу.");
+    }
+
+    private void transmissionSummary(String title, String subtitle) {
         endSession();
         screen(Page.PREPARE, "Отправка", mode);
-        heading("Передача завершена", "Проверьте результат на телефоне получателя.");
+        heading(title, subtitle);
+        if (outgoing != null) ui.add(body, payloadCard(outgoing), 16);
         footer("На главную", mode.color, this::home, "Подготовить повтор", this::prepare);
     }
 
@@ -1616,25 +1776,50 @@ public final class MainActivity extends ComponentActivity {
         screen(Page.RESULT, "Результат", mode);
         Protocol.Payload payload = incoming;
         boolean isFile = payload.kind == Protocol.Kind.FILE;
-        LinearLayout confirmation = ui.col();
+        LinearLayout confirmation = ui.tile(GOOD_PANEL, 0xff39534a, 20);
+        confirmation.setBackground(ui.surface(0xff243c34, GOOD_PANEL, 0xff39534a, 20));
         confirmation.setGravity(Gravity.CENTER_HORIZONTAL);
         Design.ReceiptSeal seal = new Design.ReceiptSeal(this);
-        LinearLayout.LayoutParams sealSize = new LinearLayout.LayoutParams(ui.dp(103), ui.dp(103));
-        sealSize.topMargin = ui.dp(8);
+        seal.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams sealSize = new LinearLayout.LayoutParams(ui.dp(70), ui.dp(70));
         confirmation.addView(seal, sealSize);
         TextView title = ui.text(isFile ? savedUri != null ? "Файл сохранён" : "Файл принят" :
                 payload.kind == Protocol.Kind.CODE ? "Код принят" : "Сообщение принято", 29, INK, true);
         title.setGravity(Gravity.CENTER);
         title.setLetterSpacing(-.034f);
         ViewCompat.setAccessibilityHeading(title, true);
-        ui.add(confirmation, title, 8);
-        TextView subtitle = ui.text(Measures.size(payload.bytes.length) + " · " + Measures.time(receiveMs) +
-                " · " + Measures.rate(payload.bytes.length, receiveMs), 13, MUTED, false);
+        ui.add(confirmation, title, 4);
+        TextView subtitle = ui.text("Время приёма " + Measures.time(receiveMs) +
+                "  ·  " + Measures.rate(payload.bytes.length, receiveMs), 14, MUTED, false);
         subtitle.setGravity(Gravity.CENTER);
         ui.add(confirmation, subtitle, 6);
         ui.add(body, confirmation, 0);
         if (freshReceipt) seal.play();
-        ui.add(body, payloadCard(payload), 17);
+        if (payload.kind == Protocol.Kind.TEXT) {
+            LinearLayout message = ui.tile(PANEL, LINE, 15);
+            ui.add(message, ui.text("Текст сообщения · " + Measures.size(payload.bytes.length), 13, MUTED, true), 0);
+            TextView value = ui.text(payload.preview(), 17, INK, false);
+            value.setMaxLines(6);
+            value.setEllipsize(TextUtils.TruncateAt.END);
+            ui.add(message, value, 7);
+            TextView expand = ui.button("Прочитать целиком", INK, PANEL, () -> {
+                AlertDialog full = new AlertDialog.Builder(this).setTitle("Текст сообщения")
+                        .setMessage(payload.preview()).setPositiveButton("Готово", null).show();
+                TextView fullText = full.findViewById(android.R.id.message);
+                if (fullText != null) fullText.setTextIsSelectable(true);
+            });
+            expand.setVisibility(View.GONE);
+            ui.add(message, expand, 8);
+            value.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+                android.text.Layout layout = value.getLayout();
+                int last = layout == null ? -1 : layout.getLineCount() - 1;
+                boolean clipped = last >= 0 && layout.getEllipsisCount(last) > 0;
+                expand.setVisibility(clipped ? View.VISIBLE : View.GONE);
+            });
+            ui.add(body, message, 12);
+        } else {
+            ui.add(body, payloadCard(payload), 12);
+        }
         ui.add(body, info("Целостность подтверждена", mode == Channel.FLASH ? "CRC-8 совпал" :
                 "SHA-256 совпал · " + Protocol.hashLabel(payload), MINT, GOOD_PANEL, 0xff39534a), 11);
         if (mode == Channel.HYBRID && hybridTotal > 0) {
@@ -1644,18 +1829,20 @@ public final class MainActivity extends ComponentActivity {
                 packetBar.hybrid(hybridQrCount, hybridSoundCount, hybridRecoveredCount, hybridTotal, true);
             }
         }
-        if (!errorMessage.isEmpty()) ui.add(body, info("Сохранение и журнал", errorMessage, ERROR, BAD_PANEL, BAD_LINE), 10);
+        if (!errorMessage.isEmpty()) ui.add(body, info("Требуется внимание", errorMessage, ERROR, BAD_PANEL, BAD_LINE), 10);
         if (isFile) {
             if (savedUri != null) {
                 String location = savedUri.getLastPathSegment();
                 ui.add(body, info("Копия сохранена", location != null && location.startsWith("primary:Download/") ?
                         "Папка «Загрузки»" : "В расположении, выбранном при сохранении", MINT, GOOD_PANEL, 0xff39534a), 10);
             }
-            footer(saving ? "Сохраняем…" : savedUri == null ? "Сохранить файл" : "Открыть файл", MINT,
+            TextView save = footer(saving ? "Сохраняем…" : savedUri == null ? "Сохранить файл" : "Открыть файл", MINT,
                     () -> {
                         if (saving) return;
                         if (savedUri == null) saveDocument(payload); else openDocument(payload);
                     }, "В историю", () -> history(false));
+            save.setEnabled(!saving);
+            save.setAlpha(saving ? .65f : 1f);
         } else {
             footer(payload.kind == Protocol.Kind.CODE ? "Скопировать код" : "Скопировать текст", MINT,
                     () -> {
@@ -1715,10 +1902,12 @@ public final class MainActivity extends ComponentActivity {
         issue.setBackground(ui.surface(0xff422d2b, BAD_PANEL, BAD_LINE, 19));
         issue.addView(insetIcon(SignalArtwork.Mark.ERROR, ERROR, 0xff573b34, 23),
                 new LinearLayout.LayoutParams(ui.dp(37), ui.dp(37)));
-        TextView title = ui.text(receiving ? "Не удалось принять данные" : "Не удалось передать данные", 23, INK, true);
+        TextView title = ui.text(permission ? "Нужно разрешение" :
+                receiving ? "Не удалось принять данные" : "Не удалось передать данные", 23, INK, true);
         ViewCompat.setAccessibilityHeading(title, true);
         ui.add(issue, title, 10);
-        ui.add(issue, ui.text(message, 13, MUTED, false), 8);
+        ui.add(issue, ui.text(message, 15, INK, false), 8);
+        if (permission) ui.add(issue, ui.text("Откройте раздел «Разрешения» в настройках приложения.", 14, MUTED, false), 8);
         ui.add(body, issue, 4);
         footer(permission ? "Открыть настройки" : "Повторить", mode.color,
                 permission ? () -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -1729,8 +1918,9 @@ public final class MainActivity extends ComponentActivity {
     private void history(boolean metrics) {
         endSession();
         screen(metrics ? Page.METRICS : Page.HISTORY, metrics ? "Метрики" : "История", null);
-        heading(metrics ? "Скорость по каналам" : "Попытки приёма", metrics ?
-                "Полезные данные ÷ время от запуска приёмника до проверки." : "Журнал хранится на этом телефоне.");
+        heading(metrics ? "Скорость по каналам" : "Попытки приёма", samples ?
+                "Учебный пример с готовыми записями." : metrics ?
+                "По результатам приёма на этом телефоне." : "Последние 100 попыток на этом телефоне.");
         ui.add(body, segments(new String[]{"На устройстве", "Учебные"}, samples ? 1 : 0, i -> {
             samples = i == 1;
             history(metrics);
@@ -1741,13 +1931,22 @@ public final class MainActivity extends ComponentActivity {
         List<Journal.Attempt> rows;
         try { rows = samples ? example() : journal.list(metrics ? 0 : 100); }
         catch (RuntimeException failure) {
-            ui.add(body, info("Журнал недоступен", "Повторно откройте экран. Передача останется доступна.",
+            ui.add(body, info("Журнал недоступен", "Обновите список, чтобы ещё раз загрузить записи.",
                     ERROR, BAD_PANEL, BAD_LINE), 12);
+            ui.add(body, ui.button("Обновить", INK, PANEL, () -> history(metrics)), 8);
             return;
         }
         if (rows.isEmpty()) {
-            ui.add(body, info("Здесь появятся попытки", "Примите данные на этом телефоне. Журнал сохранится после закрытия приложения.",
-                    MINT, GOOD_PANEL, 0xff39534a), 13);
+            LinearLayout empty = ui.tile(PANEL, LINE, 18);
+            empty.addView(insetIcon(metrics ? SignalArtwork.Mark.METRICS : SignalArtwork.Mark.HISTORY,
+                    GOLD, SignalArtwork.tint(GOLD, 23), 22), new LinearLayout.LayoutParams(ui.dp(42), ui.dp(42)));
+            TextView emptyTitle = ui.text(metrics ? "Пока нет замеров" : "Пока нет попыток приёма", 20, INK, true);
+            ViewCompat.setAccessibilityHeading(emptyTitle, true);
+            ui.add(empty, emptyTitle, 12);
+            ui.add(empty, ui.text(metrics ? "После первой попытки здесь появится статистика. Скорость рассчитывается для успешных приёмов."
+                    : "Примите сообщение, код или файл. Здесь появятся время, способ и результат.", 14, MUTED, false), 6);
+            ui.add(empty, ui.button("Перейти к приёму", DARK, GOLD, this::receivePicker), 14);
+            ui.add(body, empty, 13);
             return;
         }
         if (metrics) metricRows(rows); else attemptRows(rows);
@@ -1760,28 +1959,61 @@ public final class MainActivity extends ComponentActivity {
             history(false);
         }), 8);
         boolean shown = false;
+        SimpleDateFormat dayFormat = new SimpleDateFormat("d MMMM yyyy", RU);
+        SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm", RU);
+        String previousDay = "";
         for (Journal.Attempt row : rows) {
             if (historyFilter != null && row.channel() != historyFilter) continue;
             shown = true;
-            String when = samples ? "Учебный пример" : new SimpleDateFormat("dd.MM HH:mm", RU).format(row.date());
+            String day = samples ? "" : dayFormat.format(row.date());
+            if (!day.equals(previousDay)) {
+                TextView section = ui.text(day, 13, MUTED, true);
+                ViewCompat.setAccessibilityHeading(section, true);
+                ui.add(body, section, 16);
+                previousDay = day;
+            }
+            String when = samples ? "" : timeFormat.format(row.date());
+            String outcome = attemptOutcome(row);
             LinearLayout tile = channelRow(row.channel(), row.name(),
                     row.channel().label + (row.bytes() > 0 ? " · " + Measures.size(row.bytes()) : "") +
                             (samples ? "" : " · " + when),
-                    row.success() ? Measures.time(row.duration()) : "Сбой", row.success() ? MINT : ERROR);
+                    row.success() ? Measures.time(row.duration()) : outcome, row.success() ? MINT :
+                            outcome.equals("Сбой") ? ERROR : MUTED);
             tile.setBackground(ui.ripple(ui.card(PANEL, LINE, 14), 14));
-            tile.setContentDescription(row.name() + ". " + row.channel().label + ". " + when +
-                    (row.success() ? ". " + Measures.time(row.duration()) : ". Сбой или отмена."));
-            tile.setFocusable(true);
-            tile.setOnClickListener(view -> attemptDetails(row, !samples && row.success() && row.bytes() > 0));
+            String description = row.name() + ". " + row.channel().label + ". " + outcome + ". " +
+                    (row.bytes() > 0 ? Measures.size(row.bytes()) + ". " : "") +
+                    Measures.time(row.duration()) + (samples ? ". Учебный пример" : ". " + day + ", " + when);
+            ui.action(tile, description, () -> attemptDetails(row, !samples && row.success() && row.bytes() > 0));
             ui.add(body, tile, 8);
         }
-        if (!shown) ui.add(body, info("Попыток ещё нет", "Выберите все способы или запустите приём.", MUTED, PANEL, LINE), 12);
+        if (!shown) {
+            ui.add(body, info("Нет записей по этому каналу", "Для других способов в журнале есть записи.", INK, PANEL, LINE), 12);
+            ui.add(body, ui.button("Показать все способы", INK, PANEL, () -> {
+                historyFilter = null;
+                history(false);
+            }), 8);
+        }
+    }
+
+    private String attemptOutcome(Journal.Attempt row) {
+        if (row.success()) return "Принято";
+        if (row.detail().startsWith("Приём отменён")) return "Отмена";
+        if (row.detail().startsWith("Приём остановлен")) return "Остановлено";
+        return "Сбой";
     }
 
     private void attemptDetails(Journal.Attempt row, boolean canRegister) {
-        AlertDialog.Builder details = new AlertDialog.Builder(this).setTitle(row.name())
-                .setMessage(row.channel().label + " · " + (row.bytes() > 0 ? Measures.size(row.bytes()) + " · " : "")
-                        + Measures.time(row.duration()) + "\n" + row.detail())
+        LinearLayout content = receiptContents();
+        LinearLayout summary = ui.tile(PANEL, LINE, 14);
+        ui.add(summary, ui.text(attemptOutcome(row), 19, row.success() ? MINT : INK, true), 0);
+        ui.add(summary, ui.text(row.detail(), 14, MUTED, false), 6);
+        ui.add(content, summary, 0);
+        ui.add(content, receiptFact("Способ", row.channel().label), 10);
+        ui.add(content, receiptFact("Длительность", Measures.time(row.duration())), 0);
+        if (row.bytes() > 0) ui.add(content, receiptFact("Объём", Measures.size(row.bytes())), 0);
+        if (samples) ui.add(content, ui.text("Учебный пример", 13, MUTED, false), 6);
+        else ui.add(content, receiptFact("Дата", new SimpleDateFormat("dd.MM.yyyy, HH:mm", RU).format(row.date())), 0);
+        AlertDialog.Builder details = new AlertDialog.Builder(this).setTitle(row.name()).setView(receiptScroll(content))
                 .setNegativeButton("Готово", null);
         if (canRegister) details.setPositiveButton("В онлайн-реестр", (dialog, which) -> registerReceipt(row, null, false));
         details.show();
@@ -1789,20 +2021,22 @@ public final class MainActivity extends ComponentActivity {
 
     private void receiptStudy() {
         if (receiptAccessKey.isEmpty()) {
-            EditText key = new EditText(this);
-            key.setHint("Код записи команды");
-            key.setSingleLine(true);
-            key.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-            key.setSaveEnabled(false);
-            key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-            new AlertDialog.Builder(this).setTitle("Доступ для проверки").setView(key)
-                    .setNegativeButton("Закрыть", null).setPositiveButton("Продолжить", (d, w) -> {
-                        String value = key.getText().toString().trim();
-                        if (value.matches("[A-Za-z0-9_-]{16,128}")) {
-                            receiptAccessKey = value;
-                            receiptStudy();
-                        } else Toast.makeText(this, "Введите код записи команды", Toast.LENGTH_SHORT).show();
-                    }).show();
+            LinearLayout content = receiptContents();
+            ReceiptInput key = receiptField(content, "Код записи команды", true);
+            AlertDialog gate = new AlertDialog.Builder(this).setTitle("Доступ для проверки").setView(receiptScroll(content))
+                    .setNegativeButton("Закрыть", null).setPositiveButton("Продолжить", null).create();
+            gate.setOnShowListener(ignored -> gate.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String value = key.getText().toString().trim();
+                if (!validReceiptKey(key, value)) return;
+                receiptAccessKey = value;
+                gate.dismiss();
+                receiptStudy();
+            }));
+            key.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+            key.setOnEditorActionListener((field, actionId, event) ->
+                    actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE &&
+                            gate.getButton(AlertDialog.BUTTON_POSITIVE).performClick());
+            gate.show();
             return;
         }
         String[] tasks = {"Участник 1 · вручную", "Участник 1 · из журнала",
@@ -1822,38 +2056,28 @@ public final class MainActivity extends ComponentActivity {
     private void registerReceipt(Journal.Attempt row, String study, boolean manual) {
         long start = SystemClock.elapsedRealtime();
         String id = ReceiptRegistry.receiptId(this, row);
-        LinearLayout contents = ui.col();
-        ui.inset(contents, 22, 8);
-        TextView preview = ui.text(row.channel().label + " · " + row.bytes() + " Б · " + row.duration() + " мс", 16, INK, true);
+        LinearLayout contents = receiptContents();
+        LinearLayout preview = ui.tile(PANEL, LINE, 14);
+        ui.add(preview, ui.text(row.channel().label, 16, row.channel().color, true), 0);
+        ui.add(preview, receiptFact("Объём", row.bytes() + " Б"), 5);
+        ui.add(preview, receiptFact("Длительность", row.duration() + " мс"), 0);
         ui.add(contents, preview, 0);
-        ui.add(contents, ui.text("Отправляются параметры этой записи. Файл и его имя остаются на телефоне.", 13, MUTED, false), 5);
-        EditText access = new EditText(this);
-        access.setHint("Код записи команды");
-        access.setSingleLine(true);
-        access.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        access.setSaveEnabled(false);
-        access.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        access.setFilters(new InputFilter[]{new InputFilter.LengthFilter(128)});
+        ui.add(contents, ui.text("В реестр попадут способ, время приёма, длительность и объём. Содержимое и имя файла останутся на телефоне.", 13, MUTED, false), 9);
+        LinearLayout credentials = ui.col();
+        ReceiptInput access = receiptField(credentials, "Код записи команды", true);
         access.setText(receiptAccessKey);
-        ui.add(contents, access, 10);
+        credentials.setVisibility(study == null ? View.VISIBLE : View.GONE);
+        ui.add(contents, credentials, 4);
+        ReceiptInput size = manual ? receiptField(contents, "Размер в байтах", false) : null;
+        ReceiptInput duration = manual ? receiptField(contents, "Длительность в мс", false) : null;
         TextView status = ui.text("", 13, MUTED, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        ui.add(contents, status, 7);
-        EditText size = new EditText(this);
-        size.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        size.setHint("Размер в байтах");
-        EditText duration = new EditText(this);
-        duration.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        duration.setHint("Длительность в мс");
-        if (manual) {
-            ui.add(contents, size, 4);
-            ui.add(contents, duration, 4);
-        }
-        access.setVisibility(study == null ? View.VISIBLE : View.GONE);
+        status.setVisibility(View.GONE);
+        ui.add(contents, status, 10);
         int[] attempts = {0};
         boolean[] counted = {false};
 
-        var dialog = new AlertDialog.Builder(this).setTitle("Квитанция в реестр").setView(contents)
+        var dialog = new AlertDialog.Builder(this).setTitle("Квитанция в реестр").setView(receiptScroll(contents))
                 .setNegativeButton("Закрыть", null).setPositiveButton("Сохранить", null)
                 .setNeutralButton("Открыть", null).create();
         dialog.setOnShowListener(ignored -> {
@@ -1862,20 +2086,26 @@ public final class MainActivity extends ComponentActivity {
             open.setVisibility(View.GONE);
             send.setOnClickListener(view -> {
                 String key = access.getText().toString().trim();
-                if (key.isEmpty() || !key.matches("[A-Za-z0-9_\\-]{16,128}")) {
-                    access.setError("Введите код записи из настроек реестра");
-                    return;
-                }
+                if (!validReceiptKey(access, key)) return;
                 attempts[0]++;
-                if (manual && (!size.getText().toString().equals(Integer.toString(row.bytes()))
-                        || !duration.getText().toString().equals(Long.toString(row.duration())))) {
-                    status.setTextColor(ERROR);
-                    status.setText("Сверьте размер и время с квитанцией выше.");
-                    return;
+                if (manual) {
+                    if (!size.getText().toString().equals(Integer.toString(row.bytes()))) {
+                        size.showIssue("Сверьте объём с квитанцией выше");
+                        return;
+                    }
+                    if (!duration.getText().toString().equals(Long.toString(row.duration()))) {
+                        duration.showIssue("Сверьте длительность с квитанцией выше");
+                        return;
+                    }
+                    size.setEnabled(false);
+                    duration.setEnabled(false);
                 }
                 open.setVisibility(View.GONE);
+                status.setVisibility(View.VISIBLE);
                 status.setTextColor(MUTED);
                 status.setText("Проверяем запись в реестре…");
+                getSystemService(android.view.inputmethod.InputMethodManager.class)
+                        .hideSoftInputFromWindow(view.getWindowToken(), 0);
                 send.setEnabled(false);
                 access.setEnabled(false);
                 io.execute(() -> {
@@ -1883,7 +2113,17 @@ public final class MainActivity extends ComponentActivity {
                     handler.post(() -> {
                         if (isDestroyed() || !dialog.isShowing()) return;
                         access.setEnabled(true);
+                        if (manual) {
+                            size.setEnabled(true);
+                            duration.setEnabled(true);
+                        }
                         send.setEnabled(true);
+                        if (reply.code() == 401 || reply.code() == 403) {
+                            status.setVisibility(View.GONE);
+                            credentials.setVisibility(View.VISIBLE);
+                            access.showIssue(reply.message());
+                            return;
+                        }
                         status.setTextColor(reply.saved() ? MINT : ERROR);
                         status.setText(reply.message());
                         if (reply.saved()) {
@@ -1891,8 +2131,8 @@ public final class MainActivity extends ComponentActivity {
                             if (study != null && !counted[0]) {
                                 counted[0] = true;
                                 long elapsed = SystemClock.elapsedRealtime() - start;
-                                status.setText(reply.message() + " · " + String.format(RU, "%.1f с", elapsed / 1000.0)
-                                        + " · попыток " + attempts[0]);
+                                status.setText(String.format(RU, getString(R.string.receipt_study_status),
+                                        reply.message(), elapsed / 1000.0, attempts[0]));
                                 android.util.Log.i("MayakStudy", study + " " + elapsed + " " + attempts[0] + " " + id);
                             }
                             send.setText("Проверить повтор");
@@ -1912,14 +2152,121 @@ public final class MainActivity extends ComponentActivity {
         dialog.show();
     }
 
+    private LinearLayout receiptContents() {
+        LinearLayout content = ui.col();
+        ui.inset(content, 22, 12);
+        content.setFocusableInTouchMode(true);
+        return content;
+    }
+
+    private ScrollView receiptScroll(LinearLayout contents) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(contents);
+        return scroll;
+    }
+
+    private LinearLayout receiptFact(String label, String value) {
+        LinearLayout row = ui.row();
+        ui.inset(row, 0, 4);
+        row.addView(ui.text(label, 14, MUTED, false), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView number = ui.text(value, 14, INK, true);
+        number.setGravity(Gravity.END);
+        number.setFontFeatureSettings("tnum");
+        row.addView(number, new LinearLayout.LayoutParams(0, -2, 1));
+        ViewCompat.setScreenReaderFocusable(row, true);
+        return row;
+    }
+
+    private ReceiptInput receiptField(LinearLayout contents, String label, boolean password) {
+        ReceiptInput field = new ReceiptInput(ui);
+        field.setId(View.generateViewId());
+        field.setSingleLine(true);
+        field.setInputType(password ? android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                : android.text.InputType.TYPE_CLASS_NUMBER);
+        field.setTextSize(16);
+        field.setTextColor(INK);
+        field.setMinHeight(ui.dp(48));
+        if (password) {
+            field.setSaveEnabled(false);
+            field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(128)});
+        }
+        TextView title = ui.text(label, 14, MUTED, true);
+        title.setLabelFor(field.getId());
+        ui.add(contents, title, 8);
+        ui.add(contents, field, 0);
+        ui.add(contents, field.issue, 3);
+        return field;
+    }
+
+    private static final class ReceiptInput extends EditText {
+        final TextView issue;
+
+        ReceiptInput(Design ui) {
+            super(ui.context);
+            issue = ui.text("", 14, ERROR, false);
+            issue.setVisibility(View.GONE);
+            issue.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        }
+
+        void showIssue(String message) {
+            requestFocus();
+            issue.setVisibility(View.VISIBLE);
+            issue.setText(message);
+            issue.post(() -> issue.requestRectangleOnScreen(new android.graphics.Rect(0, 0,
+                    issue.getWidth(), issue.getHeight()), true));
+        }
+
+        @Override protected void onTextChanged(CharSequence value, int start, int before, int count) {
+            super.onTextChanged(value, start, before, count);
+            if (issue != null && issue.getVisibility() == View.VISIBLE) {
+                issue.setVisibility(View.GONE);
+                issue.setText("");
+            }
+        }
+
+        @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo node) {
+            super.onInitializeAccessibilityNodeInfo(node);
+            if (issue != null && issue.getVisibility() == View.VISIBLE) {
+                node.setContentInvalid(true);
+                node.setError(issue.getText());
+            }
+        }
+    }
+
+    private boolean validReceiptKey(ReceiptInput field, String key) {
+        if (key.matches("[A-Za-z0-9_-]{16,128}")) return true;
+        field.showIssue(getString(R.string.receipt_invalid_key));
+        return false;
+    }
+
     private void metricRows(List<Journal.Attempt> rows) {
         int success = 0;
         for (Journal.Attempt row : rows) if (row.success()) success++;
-        ui.add(body, info(String.format(RU, "%.0f%% · успешные приёмы", 100.0 * success / rows.size()),
-                success + " из " + rows.size() + " попыток", MINT, GOOD_PANEL, 0xff39534a), 12);
+        LinearLayout summary = ui.tile(PANEL, LINE, 17);
+        TextView summaryTitle = ui.text("Успешные приёмы", 15, INK, true);
+        ViewCompat.setAccessibilityHeading(summaryTitle, true);
+        ui.add(summary, summaryTitle, 0);
+        int accent = success > 0 ? MINT : INK;
+        TextView percentage = ui.text(String.format(RU, "%.0f %%", 100.0 * success / rows.size()), 34, accent, true);
+        percentage.setFontFeatureSettings("tnum");
+        ui.add(summary, percentage, 4);
+        android.widget.ProgressBar share = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        share.setMax(rows.size());
+        share.setProgress(success);
+        share.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
+        share.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(LINE));
+        share.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ui.addFixed(summary, share, 8, 6);
+        ui.add(summary, ui.text("Подтверждено " + success + " из " + rows.size(), 14, MUTED, false), 6);
+        ui.add(body, summary, 12);
         LinearLayout compare = ui.tile(PANEL, LINE, 14);
-        ui.add(compare, ui.text("Один и тот же байт A5", 14, INK, true), 0);
+        TextView comparisonTitle = ui.text("Приём кода A5", 16, INK, true);
+        ViewCompat.setAccessibilityHeading(comparisonTitle, true);
+        ui.add(compare, comparisonTitle, 0);
+        ui.add(compare, ui.text("Один байт на каждом канале. В таблице — медианное время приёма.", 13, MUTED, false), 5);
         ui.add(compare, comparisonRow("Канал", "Время", "бит/с", true), 9);
+        boolean hasPaired = false;
         for (Channel channel : Channel.values()) {
             List<Long> times = new ArrayList<>();
             long bytes = 0;
@@ -1930,61 +2277,80 @@ public final class MainActivity extends ComponentActivity {
                 bytes += row.bytes();
                 duration += row.duration();
             }
-            if (times.isEmpty()) ui.add(body, channelRow(channel, channel.label, "Замеров приёма пока нет",
+            if (times.isEmpty()) ui.add(body, channelRow(channel, channel.label, "Нет успешных приёмов",
                     "—", MUTED), 8);
             else {
                 long median = Math.round(Measures.median(times.stream().mapToLong(v -> v).toArray()));
                 // Use the ratio of totals, rather than averaging throughput from unequal files.
                 String rate = Measures.rate(bytes, duration);
-                ui.add(body, channelRow(channel, channel.label, times.size() + " усп. · медиана " + Measures.time(median),
+                ui.add(body, channelRow(channel, channel.label, "Принято " + times.size() + " · медиана " + Measures.time(median),
                         rate, channel.color), 8);
             }
-            long[] paired = rows.stream().filter(r -> r.channel() == channel && r.success() && r.name().equals("Код A5"))
+            long[] paired = rows.stream().filter(r -> r.channel() == channel && r.success()
+                            && r.bytes() == 1 && r.name().equals("Код A5"))
                     .mapToLong(Journal.Attempt::duration).toArray();
+            if (paired.length > 0) hasPaired = true;
             long pairMedian = Math.round(Measures.median(paired));
             View divider = new View(this);
             divider.setBackgroundColor(LINE);
             ui.addFixed(compare, divider, 1, 6);
             ui.add(compare, comparisonRow(channel.label, paired.length == 0 ? "—" : Measures.time(pairMedian),
-                    paired.length == 0 ? "—" : String.format(RU, "%.2f", 8000.0 / pairMedian), false), 6);
+                    pairMedian <= 0 ? "—" : String.format(RU, "%.2f", 8000.0 / pairMedian), false), 6);
         }
-        ui.add(body, compare, 10);
-        ui.add(body, ui.text("Скорость канала — сумма полезных данных ÷ суммарное время успешных приёмов. " +
-                "Успех — проверено содержимое. Тайм-ауты и отмены входят в общее число попыток.", 12, MUTED, false), 10);
+        if (hasPaired) ui.add(body, compare, 10);
+        else ui.add(body, info("Сравнение одного байта", "Примите код A5 разными способами, чтобы сравнить время передачи одинаковых данных.",
+                INK, PANEL, LINE), 10);
+        ui.add(body, ui.text("Скорость — общий объём успешно принятых данных, делённый на время их приёма от запуска до проверки. " +
+                "Отмены и тайм-ауты учитываются в общем числе попыток.", 13, MUTED, false), 10);
     }
 
     private LinearLayout channelRow(Channel channel, String title, String detail, String value, int tone) {
         LinearLayout row = ui.row();
         row.setBackground(ui.card(PANEL, LINE, 14));
-        ui.inset(row, 10, 9);
+        ui.inset(row, 12, 11);
         row.addView(insetIcon(SignalArtwork.mark(channel), channel.color, SignalArtwork.tint(channel.color, 26), 17),
                 new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34)));
         LinearLayout copy = ui.col();
-        TextView name = ui.text(title, 14, INK, true);
+        TextView name = ui.text(title, 16, INK, true);
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
         ui.add(copy, name, 0);
-        ui.add(copy, ui.text(detail, 11, MUTED, false), 4);
+        ui.add(copy, ui.text(detail, 13, MUTED, false), 4);
         LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(0, -2, 1);
         position.setMargins(ui.dp(9), 0, ui.dp(6), 0);
         row.addView(copy, position);
-        TextView tag = ui.text(value, 11, tone, true);
+        TextView tag = ui.text(value, 13, tone, true);
+        tag.setFontFeatureSettings("tnum");
         tag.setBackground(ui.card(SignalArtwork.tint(tone, 25), 0, 7));
         ui.inset(tag, 6, 4);
-        row.addView(tag);
+        var config = getResources().getConfiguration();
+        if (config.screenWidthDp < 350 || config.fontScale > 1.25f) {
+            LinearLayout.LayoutParams tagPosition = new LinearLayout.LayoutParams(-2, -2);
+            tagPosition.topMargin = ui.dp(6);
+            copy.addView(tag, tagPosition);
+        } else {
+            row.addView(tag);
+        }
         return row;
     }
 
     private LinearLayout comparisonRow(String label, String time, String rate, boolean header) {
         LinearLayout row = ui.row();
         int tone = header ? MUTED : INK;
-        row.addView(ui.text(label, 12, tone, header), new LinearLayout.LayoutParams(0, -2, 2));
-        TextView timeCell = ui.text(time, 12, tone, header);
+        row.addView(ui.text(label, 13, tone, header), new LinearLayout.LayoutParams(0, -2, 1.3f));
+        TextView timeCell = ui.text(time, 13, tone, header);
+        timeCell.setFontFeatureSettings("tnum");
         timeCell.setGravity(Gravity.END);
         row.addView(timeCell, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView rateCell = ui.text(rate, 12, tone, header);
+        TextView rateCell = ui.text(rate, 13, tone, header);
+        rateCell.setFontFeatureSettings("tnum");
         rateCell.setGravity(Gravity.END);
         row.addView(rateCell, new LinearLayout.LayoutParams(0, -2, 1));
+        if (!header) {
+            row.setContentDescription(label + ". " + (time.equals("—") ? "Замера нет" :
+                    "Время " + time + (rate.equals("—") ? "" : ". Скорость " + rate + " бит в секунду")));
+            ViewCompat.setScreenReaderFocusable(row, true);
+        }
         return row;
     }
 

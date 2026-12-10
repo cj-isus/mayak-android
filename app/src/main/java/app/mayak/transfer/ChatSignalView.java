@@ -21,6 +21,10 @@ final class ChatSignalView extends View {
     private final Path line = new Path(), fill = new Path();
     private final float dp, sp;
     private static final int HISTORY_ROWS = 32;
+    private static final int HIGH_START = 384;
+    private static final Locale RU = Locale.forLanguageTag("ru");
+    private static final Typeface HEADING = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    private static final Typeface NUMBER = Typeface.create("sans-serif", Typeface.BOLD);
     private final Bitmap history = Bitmap.createBitmap(ChatSpectrum.HALF, HISTORY_ROWS, Bitmap.Config.ARGB_8888);
     private final int[] row = new int[ChatSpectrum.HALF], colors = new int[81];
     private final Paint pixels = new Paint();
@@ -29,7 +33,8 @@ final class ChatSignalView extends View {
     private int nextRow;
     private boolean zoom = true, transmitting, active;
     private ChatSpectrum.Frame current, previous;
-    private String source = "МИКРОФОН", peakLabel = "—";
+    private String source = "МИКРОФОН", peakLabel = "—", levelLabel = "";
+    private int peakBin = -1, peakDb;
     private long announced;
     private LinearGradient wash;
     ChatSignalView(Context context) {
@@ -38,16 +43,29 @@ final class ChatSignalView extends View {
         sp=getResources().getDisplayMetrics().scaledDensity;
         setId(R.id.chat_spectrum);
         setFocusable(true);
-        setOnClickListener(v -> { zoom=!zoom; updatePeak(); describe(); invalidate(); });
+        setOnClickListener(v -> setZoom(!zoom));
+        Design ui = new Design(context);
+        setBackground(ui.card(0xff142328, Design.LINE, 14));
+        setForeground(ui.ripple(ui.card(android.graphics.Color.TRANSPARENT, 0, 14), 14));
         setTooltipText("Переключить шкалу 0–24 / 18–24 кГц");
         resetHistory();
         describe();
+    }
+    void profile(SoundProfile profile) {
+        setZoom(profile == SoundProfile.QUIET || profile == SoundProfile.ULTRA);
+    }
+    private void setZoom(boolean upperBand) {
+        if (zoom == upperBand) return;
+        zoom = upperBand;
+        updatePeak();
+        describe();
+        invalidate();
     }
     void mode(boolean active, boolean transmitting) {
         if(this.active==active && this.transmitting==transmitting) return;
         this.active=active; this.transmitting=transmitting;
         source=transmitting ? "ПЕРЕДАТЧИК" : "МИКРОФОН";
-        current=previous=null; peakLabel="—";
+        current=previous=null; updatePeak();
         resetHistory();
         gradient(); describe(); invalidate();
     }
@@ -67,12 +85,23 @@ final class ChatSignalView extends View {
     }
     private void updatePeak() {
         int bin=current==null ? -1 : zoom ? current.upperPeak() : current.widePeak();
-        peakLabel=bin<0 ? (active ? "Фон" : "—") :
-                String.format(Locale.forLanguageTag("ru"),"%.2f кГц",bin*ChatSpectrum.HZ/1000);
+        if (bin < 0) {
+            peakLabel = current == null ? "—" : "Фон";
+            levelLabel = "";
+        } else {
+            int db = Math.round(current.db()[bin]);
+            if (bin != peakBin) peakLabel = String.format(RU, "%.2f кГц", bin * ChatSpectrum.HZ / 1000);
+            if (peakBin < 0 || db != peakDb) levelLabel = db + " dBFS";
+            peakDb = db;
+        }
+        peakBin = bin;
     }
     private void describe() {
-        setContentDescription(source+", "+(zoom ? "18–24" : "0–24")+" кГц, пик: "+peakLabel+". Нажмите для смены шкалы");
+        String reading = current == null ? "нет данных" : peakBin < 0 ? "фоновый шум"
+                : "пик " + peakLabel + ", " + levelLabel;
+        setContentDescription(source+", "+(zoom ? "18–24" : "0–24")+" кГц, "+reading+". Нажмите для смены шкалы");
     }
+    @Override public CharSequence getAccessibilityClassName() { return android.widget.Button.class.getName(); }
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) { gradient(); }
     private int accent() { return transmitting ? Channel.SOUND.color : Design.MINT; }
     private void resetHistory() {
@@ -92,37 +121,48 @@ final class ChatSignalView extends View {
         p.setColor(color); p.setTextSize(size*sp); p.setTextAlign(align); c.drawText(s,x,y,p);
     }
     @Override protected void onDraw(Canvas c) {
-        float w=getWidth(), h=getHeight(), left=12*dp, right=w-left, top=23*dp, base=h-39*dp;
-        p.setStyle(Paint.Style.FILL); p.setColor(0xff142328); c.drawRoundRect(0,0,w,h,12*dp,12*dp,p);
-        p.setTypeface(Typeface.create(Typeface.DEFAULT,Typeface.BOLD));
-        text(c,source,left,15*dp,active ? accent() : Design.MUTED,10,Paint.Align.LEFT);
-        text(c,peakLabel,right,15*dp,Design.INK,12,Paint.Align.RIGHT);
+        float w=getWidth(), h=getHeight(), left=12*dp, right=w-left;
+        float heading = 6*dp + 12*sp, top = heading + 7*dp;
+        float labelBaseline = h - 6*dp, historyBottom = labelBaseline - 10*sp - 4*dp;
+        float historyTop = historyBottom - 12*dp, base = historyTop - 4*dp;
+        p.setStyle(Paint.Style.FILL);
+        p.setTypeface(HEADING);
+        text(c,source,left,heading,active ? accent() : Design.MUTED,11,Paint.Align.LEFT);
+        float sourceEnd = left + p.measureText(source);
+        p.setTypeface(NUMBER);
+        text(c,peakLabel,right,heading,Design.INK,13,Paint.Align.RIGHT);
+        float levelEnd = right - p.measureText(peakLabel) - 8*dp;
         p.setTypeface(Typeface.DEFAULT);
+        p.setTextSize(10*sp);
+        if (levelEnd - p.measureText(levelLabel) > sourceEnd + 8*dp)
+            text(c,levelLabel,levelEnd,heading,Design.MUTED,10,Paint.Align.RIGHT);
+        if (base < top + 8*dp) return;
         for(int i=0;i<=3;i++){
             float x=left+(right-left)*i/3;
             p.setColor(0xff34474a); p.setStrokeWidth(dp*.65f); c.drawLine(x,top,x,base,p);
         }
         p.setColor(0xff304146); c.drawLine(left,base,right,base,p);
         c.drawLine(left,(top+base)*.5f,right,(top+base)*.5f,p);
-        text(c,zoom?"18":"0",left,h-4*dp,Design.MUTED,10,Paint.Align.LEFT);
-        text(c,zoom?"20":"8",left+(right-left)/3,h-4*dp,Design.MUTED,10,Paint.Align.CENTER);
-        text(c,zoom?"22":"16",left+2*(right-left)/3,h-4*dp,Design.MUTED,10,Paint.Align.CENTER);
-        text(c,"24 кГц  ⇄",right,h-4*dp,Design.MUTED,10,Paint.Align.RIGHT);
+        text(c,zoom?"18":"0",left,labelBaseline,Design.MUTED,11,Paint.Align.LEFT);
+        if ((right-left)/3 > 48*sp) {
+            text(c,zoom?"20":"8",left+(right-left)/3,labelBaseline,Design.MUTED,11,Paint.Align.CENTER);
+            text(c,zoom?"22":"16",left+2*(right-left)/3,labelBaseline,Design.MUTED,11,Paint.Align.CENTER);
+        }
+        text(c,"24 кГц ⇄",right,labelBaseline,Design.MUTED,11,Paint.Align.RIGHT);
         if(previous!=null) drawTrace(c,previous,left,right,top,base,true);
         if(current!=null) drawTrace(c,current,left,right,top,base,false);
         // Recent spectra stack vertically. The newest slice is always at the bottom.
-        float historyTop = base + 4*dp, historyBottom = h - 16*dp;
         float split = historyTop + (historyBottom-historyTop)*(HISTORY_ROWS-nextRow)/HISTORY_ROWS;
         drawHistory(c, left, right, historyTop, split, nextRow, HISTORY_ROWS);
         if (nextRow != 0) drawHistory(c, left, right, split, historyBottom, 0, nextRow);
     }
     private void drawHistory(Canvas c, float left, float right, float top, float bottom, int from, int to) {
-        historySource.set(zoom ? 384 : 0, from, ChatSpectrum.HALF, to);
+        historySource.set(zoom ? HIGH_START : 0, from, ChatSpectrum.HALF, to);
         historyTarget.set(left, top, right, bottom);
         c.drawBitmap(history, historySource, historyTarget, pixels);
     }
     private void drawTrace(Canvas c,ChatSpectrum.Frame f,float l,float r,float top,float base,boolean trail) {
-        int low=zoom?384:0, bins=ChatSpectrum.HALF-low;
+        int low=zoom?HIGH_START:0, bins=ChatSpectrum.HALF-low;
         int columns=Math.min(bins,Math.max(2,(int)((r-l)/(2*dp))));
         line.rewind(); fill.rewind(); fill.moveTo(l,base);
         for(int i=0;i<columns;i++){
