@@ -11,10 +11,19 @@ android {
         applicationId 'app.mayak.transfer'
         minSdk 26
         targetSdk 36
-        versionCode 3
-        versionName '1.0.2'
+        versionCode 7
+        versionName '2.0.0'
+        manifestPlaceholders = [mayakName: 'Маяк']
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    buildTypes {
+        debug {
+            if (providers.gradleProperty('mayakPreview').orNull == 'true') {
+                applicationIdSuffix '.v2'
+                manifestPlaceholders = [mayakName: 'Маяк 2.0']
+            }
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -28,6 +37,7 @@ android {
     }
     sourceSets {
         main.assets.srcDir(layout.buildDirectory.dir('generated/mayak-license-assets'))
+        main.assets.srcDir(layout.buildDirectory.dir('generated/mayak-chat-assets'))
     }
 }
 
@@ -36,7 +46,27 @@ def nativeLicenseAssets = tasks.register('collectNativeLicenses', Sync) {
     from('src/main/cpp/vendor/ggwave/LICENSE') { rename { 'ggwave.txt' } }
     from('src/main/cpp/vendor/ggwave/src/reed-solomon/LICENSE') { rename { 'reed-solomon.txt' } }
 }
-tasks.named('preBuild').configure { dependsOn nativeLicenseAssets }
+def guestDir = rootProject.file('web')
+def buildGuest = tasks.register('buildGuest', Exec) {
+    workingDir guestDir
+    inputs.files(fileTree(guestDir) {
+        include 'src/**', 'vendor/**', '*.mjs', 'package*.json'
+    }, fileTree('src/main/cpp/air'))
+    outputs.files(new File(guestDir, 'dist/guest.html'), new File(guestDir, 'dist/NOTICES.txt'))
+    environment 'ANDROID_NDK_HOME', new File(android.sdkDirectory, "ndk/${android.ndkVersion}").absolutePath
+    commandLine 'node', 'build.mjs'
+    doFirst {
+        if (!new File(guestDir, 'node_modules/esbuild/package.json').isFile())
+            throw new GradleException('Install pinned web dependencies with: npm ci --prefix web')
+    }
+}
+def chatAssets = tasks.register('collectChatAssets', Sync) {
+    dependsOn buildGuest
+    into layout.buildDirectory.dir('generated/mayak-chat-assets/messenger')
+    from(new File(guestDir, 'dist/guest.html')) { rename { 'index.html' } }
+    from(new File(guestDir, 'dist/NOTICES.txt'))
+}
+tasks.named('preBuild').configure { dependsOn nativeLicenseAssets, chatAssets }
 
 dependencies {
     implementation 'androidx.activity:activity:1.9.3'

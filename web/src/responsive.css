@@ -1,0 +1,74 @@
+@media (min-width:540px) {
+  #sheet {max-width:500px;margin:auto;border:1px solid var(--stroke);border-radius:26px;max-height:88dvh}
+  .history {padding-inline:clamp(22px,6vw,80px)}
+  .composer-wrap {padding-inline:clamp(18px,4vw,48px)}
+  .dialog-head {padding:12px 20px}
+  .monitor.mini {width:calc(100% - 44px);margin:18px 22px 0}
+  .mini .scope {height:48px}
+}
+@media(min-width:860px) {
+  body {background:var(--bg)}
+  #app {grid-template-columns:clamp(365px,33vw,445px) minmax(0,1fr);margin:0 auto;width:min(1440px,100%);border-inline:1px solid var(--line)}
+  #app[data-chat=true] #side {display:flex}
+  #side {border-right:1px solid var(--line)}
+  #detail {display:flex}
+  #brand {display:flex;align-items:center;font-size:1.04rem;letter-spacing:-.03em;gap:9px;font-weight:650;padding:19px var(--left) 12px}
+  #brand small {margin-left:auto;font-size:.74rem;letter-spacing:.015em}
+  #brand svg {color:var(--mint)}
+  .heading {padding-top:10px}
+  .first .lighthouse {display:none}
+  .blank {max-width:min(420px,85%)}
+  .blank .lighthouse {width:100%;margin-bottom:20px;max-height:37vh}
+  .blank h2 {font-size:2rem}
+  .blank p {margin:10px auto 26px}
+  .blank .btns {margin:0;width:90%}
+  .back-chat {display:none}
+  .dialog-head {padding:12px 25px}
+  .dialog-head .buddy {gap:14px}
+  .dialog-head .avatar {width:46px;height:46px}
+  .monitor.mini {margin:18px auto 0;width:calc(100% - 60px);max-width:700px}
+  .history {padding:24px max(35px,calc((100% - 700px)/2))}
+  .composer-wrap {padding:13px max(30px,calc((100% - 700px)/2)) 22px}
+  .message {max-width:75%}
+  .mine .bubble {border-radius:21px 21px 7px 21px}
+}
+@media(max-height:570px) {
+  .dialog-head {min-height:54px;padding-block:4px}
+  .mini .scope,.mini .monitor-bottom,.lighthouse {display:none}
+  .monitor.mini {margin-top:5px;padding-block:7px}
+  #sheet {max-height:96dvh}
+  .history {padding-block:10px}
+  .quiet-start {padding:0 10px;gap:6px}
+  .quiet-start>span {display:none}
+  .heading {min-height:58px;padding-block:7px}
+  #nav {padding-block:2px}
+  .first h2 {font-size:1.35rem}
+  .first p {margin-block:8px}
+  .first .btns {margin-top:12px}
+}
+@media(max-width:365px) {
+  :root {--left:14px}
+  .dialog-head {gap:0;padding-inline:0 5px}
+  .dialog-head .avatar {display:none}
+  .btns {gap:7px}
+  .btns>.btn {font-size:.87rem;gap:6px;padding-inline:6px}
+  .monitor-top {font-size:.78rem}
+  .row {gap:10px;padding:12px}
+  .body-text {font-size:.96rem}
+  .mini .monitor-bottom {font-size:.69rem}
+  .digits span {font-size:1rem}
+  .message {max-width:92%}
+}
+@media(hover:hover) {
+  .btn:hover:not(:disabled),.icon-button:hover,.send:hover:not(:disabled) {filter:brightness(1.09)}
+  .icon-button:not(.accent):not(.live):hover,.tab:hover,.plain:hover,.thread:not(.active):hover,.row:not(.selected):hover,.name-tag:hover {background:var(--inset)}
+  :root[data-light=true] .btn:hover {filter:brightness(.95)}
+}
+@media(prefers-reduced-motion:reduce) {
+  *,*::before,*::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
+@media(forced-colors:active) {
+  .btn,.icon-button,.bubble,.monitor,.avatar,.tab[aria-current] {border:1px solid ButtonText}
+  .switch {border:2px solid ButtonText}
+  .switch::before {background:ButtonText}
+}

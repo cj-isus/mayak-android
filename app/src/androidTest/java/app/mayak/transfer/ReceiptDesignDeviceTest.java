@@ -23,36 +23,45 @@ import org.junit.runner.RunWith;
 public final class ReceiptDesignDeviceTest {
     private static final Instrumentation DEVICE = InstrumentationRegistry.getInstrumentation();
 
-    @Test public void invalidStudyCodeStaysEditableWithItsLabelAndError() {
-        try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
-            screen.onActivity(a -> {
-                clickLabel(a.findViewById(android.R.id.content), "История");
-                clickLabel(a.findViewById(android.R.id.content), "Проверка ДЗ №3");
-            });
-            DEVICE.waitForIdleSync();
-            screen.onActivity(a -> {
-                View gate = dialog("Доступ для проверки");
-                TextView label = text(gate, "Код записи команды");
-                assertNotNull(label);
-                EditText key = gate.findViewById(label.getLabelFor());
-                assertNotNull(key);
-                key.setText("abc");
-                clickLabel(gate, "Продолжить");
-                assertTrue(key.isShown());
-                assertEquals("abc", key.getText().toString());
-                String problem = a.getString(R.string.receipt_invalid_key);
-                TextView inline = text(gate, problem);
-                assertNotNull(inline);
-                assertTrue(inline.isShown());
-                assertTrue(key.hasFocus());
-                assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, inline.getAccessibilityLiveRegion());
-                var invalid = key.createAccessibilityNodeInfo();
-                assertTrue(invalid.isContentInvalid());
-                assertEquals(problem, invalid.getError().toString());
-                key.setText("abcd");
-                assertFalse(inline.isShown());
-                assertFalse(key.createAccessibilityNodeInfo().isContentInvalid());
-            });
+    @Test public void invalidRegistryCodeStaysEditableWithItsLabelAndError() {
+        String title = "Передача для проверки ключа";
+        try (Journal journal = new Journal(DEVICE.getTargetContext())) {
+            long id = journal.add(Channel.QR, title, 64, 1240, true, "Принято");
+            try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
+                screen.onActivity(a -> {
+                    clickLabel(a.findViewById(android.R.id.content), "История");
+                    assertNull(text(a.findViewById(android.R.id.content), "Проверка ДЗ №3"));
+                    clickLabel(a.findViewById(android.R.id.content), title);
+                });
+                DEVICE.waitForIdleSync();
+                screen.onActivity(a -> clickLabel(dialog(title), "В онлайн-реестр"));
+                DEVICE.waitForIdleSync();
+                screen.onActivity(a -> {
+                    View gate = dialog("Квитанция в реестр");
+                    TextView label = text(gate, "Код записи команды");
+                    assertNotNull(label);
+                    EditText key = gate.findViewById(label.getLabelFor());
+                    assertNotNull(key);
+                    key.setText("abc");
+                    clickLabel(gate, "Сохранить");
+                    assertTrue(key.isShown());
+                    assertEquals("abc", key.getText().toString());
+                    String problem = a.getString(R.string.receipt_invalid_key);
+                    TextView inline = text(gate, problem);
+                    assertNotNull(inline);
+                    assertTrue(inline.isShown());
+                    assertTrue(key.hasFocus());
+                    assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, inline.getAccessibilityLiveRegion());
+                    var invalid = key.createAccessibilityNodeInfo();
+                    assertTrue(invalid.isContentInvalid());
+                    assertEquals(problem, invalid.getError().toString());
+                    key.setText("abcd");
+                    assertFalse(inline.isShown());
+                    assertFalse(key.createAccessibilityNodeInfo().isContentInvalid());
+                });
+            } finally {
+                journal.getWritableDatabase().delete("attempts", "_id = ?", new String[]{Long.toString(id)});
+            }
         }
     }
 

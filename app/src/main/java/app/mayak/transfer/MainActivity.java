@@ -543,17 +543,28 @@ public final class MainActivity extends ComponentActivity {
                 new int[]{0xfa10191c, 0xc310191c, 0x1710191c}));
         banner.addView(fade, new FrameLayout.LayoutParams(-1, -1));
         ui.inset(copy, 20, 20);
-        copy.addView(insetIcon(SignalArtwork.Mark.SOUND, GOLD, 0xff382e25, 20),
+        LinearLayout identity = ui.row();
+        identity.setGravity(Gravity.CENTER_VERTICAL);
+        identity.addView(insetIcon(SignalArtwork.Mark.SOUND, GOLD, 0xff382e25, 20),
                 new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)));
-        TextView big = ui.text("Звуковой чат", 29, INK, true);
+        TextView version = ui.label("Маяк 2.0", MINT);
+        version.setLetterSpacing(0);
+        ui.inset(version, 10, 5);
+        version.setBackground(ui.card(0xff1a3736,0xff31534c,14));
+        LinearLayout.LayoutParams versionSlot = new LinearLayout.LayoutParams(-2,-2);
+        versionSlot.setMarginStart(ui.dp(10));
+        identity.addView(version,versionSlot);
+        copy.addView(identity);
+        TextView big = ui.text("Личные чаты", 29, INK, true);
         big.setLetterSpacing(-.035f);
         ui.add(copy, big, 18);
-        ui.add(copy, ui.text("Сообщения между\nтелефонами рядом", 15, INK, false), 5);
+        ui.add(copy, ui.text("Зашифрованные сообщения\nчерез звук и QR", 15, INK, false), 5);
         banner.addView(copy, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         FrameLayout.LayoutParams open = new FrameLayout.LayoutParams(ui.dp(34), ui.dp(34), Gravity.TOP | Gravity.END);
         open.setMargins(0, ui.dp(14), ui.dp(14), 0);
         banner.addView(insetIcon(SignalArtwork.Mark.NEXT, INK, 0xff352e25, 16), open);
-        ui.action(banner, "Звуковой чат", this::openSoundChat);
+        ui.action(banner, "Личные чаты", () -> startActivity(
+                new android.content.Intent(this, MessengerActivity.class)));
         var configuration = getResources().getConfiguration();
         banner.setMinimumHeight(ui.dp(configuration.screenWidthDp < 380 ? 165 : 190));
         ui.add(body, banner, 4);
@@ -572,6 +583,9 @@ public final class MainActivity extends ComponentActivity {
             ui.add(actions, receive, 8);
         }
         ui.add(body, actions, 12);
+        LinearLayout openChat = homeAction(SignalArtwork.Mark.SOUND, "Звуковой чат",
+                "Без шифрования · для Маяка 1.x", MINT, false, this::openSoundChat);
+        ui.add(body, openChat, 10);
         body.addView(new View(this), new LinearLayout.LayoutParams(-1, ui.dp(18), 1));
         LinearLayout privacy = ui.row();
         ui.inset(privacy, 9, 8);
@@ -609,6 +623,16 @@ public final class MainActivity extends ComponentActivity {
             TextView paragraph = ui.text(getString(section[1]), 15, MUTED, false);
             paragraph.setLineSpacing(ui.dp(4), 1);
             ui.add(body, paragraph, 7);
+        }
+        Uri policy = Uri.parse(getString(R.string.privacy_policy_url));
+        if ("https".equalsIgnoreCase(policy.getScheme()) && policy.getHost() != null) {
+            ui.add(body, ui.button(getString(R.string.privacy_open_policy), MUTED, Color.TRANSPARENT, () -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, policy).addCategory(Intent.CATEGORY_BROWSABLE));
+                } catch (android.content.ActivityNotFoundException noBrowser) {
+                    Toast.makeText(this, R.string.privacy_browser_missing, Toast.LENGTH_SHORT).show();
+                }
+            }), 18);
         }
     }
 
@@ -1926,9 +1950,6 @@ public final class MainActivity extends ComponentActivity {
             samples = i == 1;
             history(metrics);
         }), 12);
-        if (!samples && !metrics && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            ui.add(body, ui.button("Проверка ДЗ №3", INK, PANEL, this::receiptStudy), 8);
-        }
         List<Journal.Attempt> rows;
         try { rows = samples ? example() : journal.list(metrics ? 0 : 100); }
         catch (RuntimeException failure) {
@@ -2016,46 +2037,11 @@ public final class MainActivity extends ComponentActivity {
         else ui.add(content, receiptFact("Дата", new SimpleDateFormat("dd.MM.yyyy, HH:mm", RU).format(row.date())), 0);
         AlertDialog.Builder details = new AlertDialog.Builder(this).setTitle(row.name()).setView(receiptScroll(content))
                 .setNegativeButton("Готово", null);
-        if (canRegister) details.setPositiveButton("В онлайн-реестр", (dialog, which) -> registerReceipt(row, null, false));
+        if (canRegister) details.setPositiveButton("В онлайн-реестр", (dialog, which) -> registerReceipt(row));
         details.show();
     }
 
-    private void receiptStudy() {
-        if (receiptAccessKey.isEmpty()) {
-            LinearLayout content = receiptContents();
-            ReceiptInput key = receiptField(content, "Код записи команды", true);
-            AlertDialog gate = new AlertDialog.Builder(this).setTitle("Доступ для проверки").setView(receiptScroll(content))
-                    .setNegativeButton("Закрыть", null).setPositiveButton("Продолжить", null).create();
-            gate.setOnShowListener(ignored -> gate.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String value = key.getText().toString().trim();
-                if (!validReceiptKey(key, value)) return;
-                receiptAccessKey = value;
-                gate.dismiss();
-                receiptStudy();
-            }));
-            key.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
-            key.setOnEditorActionListener((field, actionId, event) ->
-                    actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE &&
-                            gate.getButton(AlertDialog.BUTTON_POSITIVE).performClick());
-            gate.show();
-            return;
-        }
-        String[] tasks = {"Участник 1 · вручную", "Участник 1 · из журнала",
-                "Участник 2 · из журнала", "Участник 2 · вручную"};
-        new AlertDialog.Builder(this).setTitle("Четыре замера ДЗ №3")
-                .setItems(tasks, (dialog, i) -> {
-                    boolean manual = i == 0 || i == 3;
-                    int person = i / 2 + 1;
-                    int[] sizes = {2048, 3072, 3584, 2560};
-                    int[] durations = {1460, 1540, 1620, 1390};
-                    var row = new Journal.Attempt(-(i + 1), System.currentTimeMillis(), Channel.QR, "Учебная квитанция",
-                            sizes[i], durations[i], true, "Сценарий ДЗ №3");
-                    registerReceipt(row, person + (manual ? "-manual" : "-auto"), manual);
-                }).setNegativeButton("Закрыть", null).show();
-    }
-
-    private void registerReceipt(Journal.Attempt row, String study, boolean manual) {
-        long start = SystemClock.elapsedRealtime();
+    private void registerReceipt(Journal.Attempt row) {
         String id = ReceiptRegistry.receiptId(this, row);
         LinearLayout contents = receiptContents();
         LinearLayout preview = ui.tile(PANEL, LINE, 14);
@@ -2065,18 +2051,13 @@ public final class MainActivity extends ComponentActivity {
         ui.add(contents, preview, 0);
         ui.add(contents, ui.text("В реестр попадут способ, время приёма, длительность и объём. Содержимое и имя файла останутся на телефоне.", 13, MUTED, false), 9);
         LinearLayout credentials = ui.col();
-        ReceiptInput access = receiptField(credentials, "Код записи команды", true);
+        ReceiptInput access = receiptKeyField(credentials);
         access.setText(receiptAccessKey);
-        credentials.setVisibility(study == null ? View.VISIBLE : View.GONE);
         ui.add(contents, credentials, 4);
-        ReceiptInput size = manual ? receiptField(contents, "Размер в байтах", false) : null;
-        ReceiptInput duration = manual ? receiptField(contents, "Длительность в мс", false) : null;
         TextView status = ui.text("", 13, MUTED, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setVisibility(View.GONE);
         ui.add(contents, status, 10);
-        int[] attempts = {0};
-        boolean[] counted = {false};
 
         var dialog = new AlertDialog.Builder(this).setTitle("Квитанция в реестр").setView(receiptScroll(contents))
                 .setNegativeButton("Закрыть", null).setPositiveButton("Сохранить", null)
@@ -2088,19 +2069,6 @@ public final class MainActivity extends ComponentActivity {
             send.setOnClickListener(view -> {
                 String key = access.getText().toString().trim();
                 if (!validReceiptKey(access, key)) return;
-                attempts[0]++;
-                if (manual) {
-                    if (!size.getText().toString().equals(Integer.toString(row.bytes()))) {
-                        size.showIssue("Сверьте объём с квитанцией выше");
-                        return;
-                    }
-                    if (!duration.getText().toString().equals(Long.toString(row.duration()))) {
-                        duration.showIssue("Сверьте длительность с квитанцией выше");
-                        return;
-                    }
-                    size.setEnabled(false);
-                    duration.setEnabled(false);
-                }
                 open.setVisibility(View.GONE);
                 status.setVisibility(View.VISIBLE);
                 status.setTextColor(MUTED);
@@ -2114,14 +2082,9 @@ public final class MainActivity extends ComponentActivity {
                     handler.post(() -> {
                         if (isDestroyed() || !dialog.isShowing()) return;
                         access.setEnabled(true);
-                        if (manual) {
-                            size.setEnabled(true);
-                            duration.setEnabled(true);
-                        }
                         send.setEnabled(true);
                         if (reply.code() == 401 || reply.code() == 403) {
                             status.setVisibility(View.GONE);
-                            credentials.setVisibility(View.VISIBLE);
                             access.showIssue(reply.message());
                             return;
                         }
@@ -2129,13 +2092,6 @@ public final class MainActivity extends ComponentActivity {
                         status.setText(reply.message());
                         if (reply.saved()) {
                             receiptAccessKey = key;
-                            if (study != null && !counted[0]) {
-                                counted[0] = true;
-                                long elapsed = SystemClock.elapsedRealtime() - start;
-                                status.setText(String.format(RU, getString(R.string.receipt_study_status),
-                                        reply.message(), elapsed / 1000.0, attempts[0]));
-                                android.util.Log.i("MayakStudy", study + " " + elapsed + " " + attempts[0] + " " + id);
-                            }
                             send.setText("Проверить повтор");
                             open.setVisibility(View.VISIBLE);
                             open.setOnClickListener(button -> {
@@ -2178,21 +2134,18 @@ public final class MainActivity extends ComponentActivity {
         return row;
     }
 
-    private ReceiptInput receiptField(LinearLayout contents, String label, boolean password) {
+    private ReceiptInput receiptKeyField(LinearLayout contents) {
         ReceiptInput field = new ReceiptInput(ui);
         field.setId(View.generateViewId());
         field.setSingleLine(true);
-        field.setInputType(password ? android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-                : android.text.InputType.TYPE_CLASS_NUMBER);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         field.setTextSize(16);
         field.setTextColor(INK);
         field.setMinHeight(ui.dp(48));
-        if (password) {
-            field.setSaveEnabled(false);
-            field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-            field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(128)});
-        }
-        TextView title = ui.text(label, 14, MUTED, true);
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(128)});
+        TextView title = ui.text("Код записи команды", 14, MUTED, true);
         title.setLabelFor(field.getId());
         ui.add(contents, title, 8);
         ui.add(contents, field, 0);

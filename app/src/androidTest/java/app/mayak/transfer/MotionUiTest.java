@@ -33,14 +33,15 @@ public final class MotionUiTest {
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
             scenario.onActivity(activity -> {
                 View root = content(activity);
-                View hero = find(root, view -> "Звуковой чат".contentEquals(
+                View hero = find(root, view -> "Личные чаты".contentEquals(
                         view.getContentDescription() == null ? "" : view.getContentDescription()));
                 assertNotNull(hero);
-                int textHeight = requireText(hero, "Звуковой чат").getHeight();
+                int textHeight = requireText(hero, "Личные чаты").getHeight();
                 float density = activity.getResources().getDisplayMetrics().density;
                 assertTrue("The background image determines the height of the card",
                         hero.getHeight() < Math.max(220 * density, 170 * density + 4 * textHeight));
-                assertTrue(requireText(hero, "Звуковой чат").getGlobalVisibleRect(new android.graphics.Rect()));
+                assertTrue(requireText(hero, "Личные чаты").getGlobalVisibleRect(new android.graphics.Rect()));
+                assertNotNull(requireText(root, "Звуковой чат"));
                 View send = requireText(root, "Отправить");
                 View receive = requireText(root, "Принять");
                 if (activity.getResources().getConfiguration().screenHeightDp >= 620

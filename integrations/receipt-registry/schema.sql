@@ -6,3 +6,10 @@ CREATE TABLE IF NOT EXISTS receipts (
     received_at INTEGER NOT NULL,
     synced_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS pilot_usage (
+    receipt_id TEXT PRIMARY KEY NOT NULL,
+    scope TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS pilot_usage_scope ON pilot_usage (scope);

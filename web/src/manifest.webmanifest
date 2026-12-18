@@ -1,0 +1,11 @@
+{
+  "name":"Маяк · личные чаты",
+  "short_name":"Маяк",
+  "lang":"ru",
+  "id":"./",
+  "start_url":"./",
+  "display":"standalone",
+  "background_color":"#11191d",
+  "theme_color":"#11191d",
+  "icons":[{"src":"./mark.svg","sizes":"any","type":"image/svg+xml"}]
+}

@@ -2,6 +2,7 @@ const RECEIPT_PATH = /^\/v1\/receipts\/([0-9a-f]{8}-[0-9a-f]{4}-[34][0-9a-f]{3}-
 const CHANNELS = new Set(["QR", "SOUND", "FLASH", "HYBRID"]);
 const FIELD_NAMES = ["channel", "size_bytes", "duration_ms", "received_at"];
 const BODY_LIMIT = 1024;
+const PILOT_DURATIONS = new Map([[2048, 1460], [3072, 1540], [3584, 1620], [2560, 1390]]);
 
 function json(value, status = 200) {
     return Response.json(value, {
@@ -21,6 +22,16 @@ async function authorized(request, key) {
     let mismatch = 0;
     for (let i = 0; i < left.length; i++) mismatch |= left[i] ^ right[i];
     return mismatch === 0;
+}
+
+async function pilotAccess(request, configuredKeys) {
+    if (!configuredKeys || !request.headers.has("Authorization")) return null;
+    for (const access of JSON.parse(configuredKeys)) {
+        if (!access.scope || !Number.isSafeInteger(access.expiresAt) || access.expiresAt <= Date.now()
+            || !Number.isSafeInteger(access.limit) || access.limit < 1) continue;
+        if (await authorized(request, access.code)) return access;
+    }
+    return null;
 }
 
 async function parseReceipt(request) {
@@ -63,23 +74,46 @@ export default {
         if (!match) return json({ error: "not_found" }, 404);
         const id = match[1];
         try {
-            const select = env.REGISTRY.prepare(
-                "SELECT id, channel, size_bytes, duration_ms, received_at, synced_at FROM receipts WHERE id = ?",
-            ).bind(id);
+            const receiptQuery =
+                "SELECT id, channel, size_bytes, duration_ms, received_at, synced_at FROM receipts WHERE id = ?";
             if (request.method === "GET") {
-                const row = await select.first();
+                const row = await env.REGISTRY.prepare(receiptQuery).bind(id).first();
                 return row ? json({ receipt: row }) : json({ error: "not_found" }, 404);
             }
             if (request.method !== "PUT") return json({ error: "method_not_allowed" }, 405);
-            if (!await authorized(request, env.WRITE_KEY)) return json({ error: "unauthorized" }, 401);
+            const fullAccess = await authorized(request, env.WRITE_KEY);
+            const pilot = fullAccess ? null : await pilotAccess(request, env.PILOT_ACCESS);
+            if (!fullAccess && !pilot) return json({ error: "unauthorized" }, 401);
             const input = await parseReceipt(request);
             if (!input) return json({ error: "invalid_receipt" }, 422);
+            if (pilot && (input.channel !== "QR" || PILOT_DURATIONS.get(input.size_bytes) !== input.duration_ms)) {
+                return json({ error: "outside_pilot" }, 403);
+            }
+            const insertQuery =
+                "INSERT INTO receipts (id, channel, size_bytes, duration_ms, received_at, synced_at) ";
+            const insertValues = [id, input.channel, input.size_bytes, input.duration_ms, input.received_at, Date.now()];
+            const conflictClause = " ON CONFLICT(id) DO NOTHING";
+            const statements = [];
+            if (pilot) {
+                // D1 batches are transactional, so parallel requests cannot exceed the quota.
+                statements.push(env.REGISTRY.prepare(
+                    "INSERT INTO pilot_usage (receipt_id, scope) SELECT ?, ? "
+                    + "WHERE NOT EXISTS (SELECT 1 FROM receipts WHERE id = ?) "
+                    + "AND (SELECT COUNT(*) FROM pilot_usage WHERE scope = ?) < ? "
+                    + "ON CONFLICT(receipt_id) DO NOTHING",
+                ).bind(id, pilot.scope, id, pilot.scope, pilot.limit));
+            }
+            const pilotCondition = "EXISTS (SELECT 1 FROM pilot_usage WHERE receipt_id = ? AND scope = ?)";
             const insert = env.REGISTRY.prepare(
-                "INSERT INTO receipts (id, channel, size_bytes, duration_ms, received_at, synced_at) "
-                + "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
-            ).bind(id, input.channel, input.size_bytes, input.duration_ms, input.received_at, Date.now());
-            const [write, read] = await env.REGISTRY.batch([insert, select]);
+                insertQuery + (pilot ? "SELECT ?, ?, ?, ?, ?, ? WHERE " + pilotCondition : "VALUES (?, ?, ?, ?, ?, ?)")
+                + conflictClause,
+            ).bind(...(pilot ? [...insertValues, id, pilot.scope] : insertValues));
+            const select = env.REGISTRY.prepare(receiptQuery + (pilot ? " AND " + pilotCondition : ""))
+                .bind(...(pilot ? [id, id, pilot.scope] : [id]));
+            statements.push(insert, select);
+            const [write, read] = (await env.REGISTRY.batch(statements)).slice(-2);
             const row = read.results[0];
+            if (!row && pilot) return json({ error: "pilot_limit" }, 429);
             if (!row) return json({ error: "registry_unavailable" }, 503);
             if (FIELD_NAMES.some((field) => input[field] !== row[field])) return json({ error: "receipt_conflict" }, 409);
 

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#11191d">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-__HASH__' 'wasm-unsafe-eval' blob: data:; style-src 'unsafe-inline'; worker-src 'self' blob:; child-src blob:; connect-src 'none'; img-src data: blob:; media-src blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'">
+  <title>Маяк · Личные чаты</title>
+  __MANIFEST__
+  <style>__STYLE__</style>
+</head>
+<body>
+  <main id="app">
+    <aside id="side">
+      <div id="brand"><svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-14v10M21 10v4"/></svg>Маяк <small>2.0</small></div>
+      <section id="panel" aria-label="Меню"><div class="blank"><h2>Маяк</h2><p>Открываем защищённую историю…</p>
+        <noscript>Для работы чата нужен JavaScript.</noscript></div></section>
+      <nav id="nav" aria-label="Разделы"></nav>
+    </aside>
+    <section id="detail" aria-label="Диалог"></section>
+  </main>
+  <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script>__SCRIPT__</script>
+</body>
+</html>

@@ -10,3 +10,7 @@ local.properties
 *.apk
 *.aab
 artifacts/
+web/node_modules/
+web/dist/
+
+outputs/

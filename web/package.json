@@ -1,0 +1,19 @@
+{
+  "name": "mayak-offline",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "pretest": "node modem-build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "stress": "node tests/stress.mjs"
+  },
+  "dependencies": {
+    "jsqr": "1.4.0",
+    "qrcode-generator": "2.0.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
