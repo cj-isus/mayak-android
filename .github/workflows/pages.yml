@@ -1,0 +1,44 @@
+name: Publish Mayak
+on:
+  push:
+    branches: [codex/mayak-privacy]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mayak-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Assemble site from verified release
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' \
+            https://github.com/cj-isus/mayak-android/releases/download/v2.0.0/Mayak-2.0.0-rustore.apk \
+            -o "$RUNNER_TEMP/mayak.apk"
+          python3 publish.py "$RUNNER_TEMP/mayak.apk" _site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

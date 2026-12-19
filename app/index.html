@@ -2,80 +2,202 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#11191d">
-  <meta name="description" content="Маяк — личные чаты и обмен сообщениями, файлами и кодами между телефонами без интернета. QR, звук, вспышки и гибридная передача.">
-  <title>Маяк 2.0 — связь без сети</title>
-  <link rel="icon" href="assets/icon.webp" type="image/webp">
-  <link rel="stylesheet" href="style.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#030c14">
+  <meta name="description" content="Маяк — мессенджер для Android. Обменивайтесь зашифрованными сообщениями с теми, кто рядом, через ультразвук или QR.">
+  <meta name="referrer" content="no-referrer">
+  <meta property="og:title" content="Маяк 2.0 — сообщения без сети">
+  <meta property="og:description" content="Отправляйте сообщения тем, кто рядом, через ультразвук или QR.">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:type" content="website">
+  <link rel="canonical" href="https://cj-isus.github.io/mayak-android/app/">
+  <meta property="og:url" content="https://cj-isus.github.io/mayak-android/app/">
+  <meta property="og:image" content="https://cj-isus.github.io/mayak-android/app/assets/night.webp">
+  <meta property="og:image:alt" content="Луч маяка над ночным морем">
+  <title>Маяк 2.0 — сообщения без сети</title>
+  <link rel="icon" type="image/svg+xml" href="chat/mark.svg">
+  <link rel="stylesheet" href="style.css?v=c399a05011">
+  <script defer src="landing.js"></script>
 </head>
 <body>
-  <header class="header wrap">
-    <a class="brand" href="#top" aria-label="Маяк, начало страницы"><img src="assets/icon.webp" alt="" width="42" height="42"><span>Маяк</span></a>
-    <nav aria-label="Навигация">
-      <a href="#channels">Передача</a>
-      <a href="#chats">Личные чаты</a>
-      <a href="https://github.com/cj-isus/mayak-android">GitHub <span aria-hidden="true">↗</span></a>
-    </nav>
-    <a class="button button-small" href="https://www.rustore.ru/catalog/app/app.mayak.transfer">RuStore <span aria-hidden="true">↗</span></a>
-  </header>
-  <main id="top">
-    <section class="hero wrap" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <p class="eyebrow"><span class="beacon-dot"></span> Маяк 2.0 · Android 8+</p>
-        <h1 id="hero-title">На связи.<br><em>Даже без сети.</em></h1>
-        <p class="lead">Обменивайтесь сообщениями, небольшими файлами и кодами между телефонами рядом. Через звук, QR-коды и свет.</p>
-        <div class="actions">
-          <a class="button button-primary" href="https://www.rustore.ru/catalog/app/app.mayak.transfer">Открыть в RuStore <span aria-hidden="true">↗</span></a>
-          <a class="button button-secondary" href="https://github.com/cj-isus/mayak-android/releases/tag/v2.0.0">APK 2.0 на GitHub <span aria-hidden="true">↓</span></a>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="brand" viewBox="0 0 42 42"><path d="M4 18v6M12.5 11v20M21 5v32M29.5 12v18M38 18v6" stroke-width="4.6"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M5 4.7A1.7 1.7 0 0 1 7.6 3.2l12.1 7.3a1.7 1.7 0 0 1 0 3L7.6 20.8A1.7 1.7 0 0 1 5 19.3Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+    <symbol id="android" viewBox="0 0 24 24"><path d="m6 5 2 3.5m10-3.5-2 3.5" stroke-width="1.5"/><path d="M1 17.5C1.5 11.6 5.7 7.6 12 7.6s10.5 4 11 9.9H1ZM8.1 13a1.1 1.1 0 1 1-2.2 0 1.1 1.1 0 1 1 2.2 0m10 0a1.1 1.1 0 1 1-2.2 0 1.1 1.1 0 1 1 2.2 0" fill-rule="evenodd" stroke="none" fill="currentColor"/></symbol>
+  </svg>
+  <a class="skip" href="#content">К содержанию</a>
+  <header id="top" class="hero">
+    <div class="scene" aria-hidden="true">
+      <div class="horizon">
+        <img src="assets/night.webp" alt="" width="1774" height="887" fetchpriority="high">
+        <svg class="soundwave" viewBox="0 0 360 70" aria-hidden="true">
+          <defs>
+            <linearGradient id="opacity">
+              <stop stop-color="#bffbed" stop-opacity="0"/>
+              <stop offset=".45" stop-color="#bcffe8" stop-opacity=".85"/>
+              <stop offset=".85" stop-color="#eafff8" stop-opacity=".98"/>
+              <stop offset="1" stop-color="#bffbed" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+          <g stroke="url(#opacity)" stroke-width="1.25">
+            <path d="M0 35Q20 27 38 35T72 35T103 35Q117 48 129 35C138 25 139 13 147 35S160 73 168 35S177 2 185 35S200 53 207 35S220 21 228 35S240 49 252 35Q268 21 282 35T312 35T333 35Q344 31 360 35"/>
+            <path opacity=".6" d="M0 35Q22 45 38 35T72 35Q88 41 102 35T127 35Q139 49 148 35C156 22 161 -1 168 35S177 60 185 35S200 16 207 35S218 49 228 35Q240 26 252 35Q268 45 282 35T312 35T333 35Q344 38 360 35"/>
+          </g>
+          <circle class="packet" cx="4" cy="35" r="2" fill="#dbfff6" stroke="none"/>
+        </svg>
+        <span class="light"></span>
+        <div class="conversation">
+          <div class="message ask">Ты тут?<small>21:07</small></div>
+          <div class="message answer">Я рядом.<small>21:07<svg viewBox="0 0 22 15"><path d="m1 8 4 4 9-10M9 10l2 2 9-10"/></svg></small></div>
         </div>
-        <p class="fineprint">Бесплатно · Без регистрации · Без рекламы</p>
       </div>
-      <div class="hero-visual">
-        <img class="lens" src="assets/lens.webp" alt="" width="420" height="420" aria-hidden="true">
-        <div class="phone phone-behind"><img src="assets/chat-810.webp" srcset="assets/chat-480.webp 480w, assets/chat-810.webp 810w" sizes="(max-width: 700px) 42vw, 245px" width="810" height="1440" alt="Личные чаты Маяка — экран знакомства по QR"></div>
-        <div class="phone phone-front"><img src="assets/home-810.webp" srcset="assets/home-480.webp 480w, assets/home-810.webp 810w" sizes="(max-width: 700px) 44vw, 275px" width="810" height="1440" alt="Главный экран Маяка с личными чатами и кнопками передачи" fetchpriority="high"></div>
+    </div>
+    <div class="wrap navigation">
+      <a class="logo" href="#top" aria-label="Маяк 2.0"><svg aria-hidden="true"><use href="#brand"/></svg>Маяк <span>2.0</span></a>
+      <nav aria-label="Разделы сайта">
+        <a href="#screens">Интерфейс</a>
+        <a href="#how">Как работает</a>
+        <a href="#faq">Вопросы</a>
+      </nav>
+      <a class="guest" href="guest.html" data-guest target="_blank" rel="noopener"><span><span class="verb">Открыть в </span><span class="compact-verb">В </span>браузере</span><svg aria-hidden="true"><use href="#up"/></svg></a>
+    </div>
+    <div class="wrap intro" id="content">
+      <div class="eyebrow"><span class="pulse"></span>Мессенджер для Android</div>
+      <h1>Сообщения<br><span>без сети</span></h1>
+      <p>Пишите тем, кто рядом, даже без интернета и&nbsp;Bluetooth. Маяк передаёт зашифрованные сообщения через ультразвук.</p>
+      <div class="actions">
+        <a class="pill primary" href="mayak-2.apk" download="mayak-2.apk"><svg aria-hidden="true"><use href="#down"/></svg>Скачать APK</a>
+        <a class="pill watch" href="mayak.mp4" data-play aria-haspopup="dialog"><svg aria-hidden="true"><use href="#play"/></svg>Смотреть видео <small>0:10</small></a>
       </div>
+      <p class="meta"><svg aria-hidden="true"><use href="#android"/></svg>Android 8.0+ <i></i> __SIZE__ МБ <i></i> Версия 2.0.0</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="wrap screens" id="screens" aria-labelledby="gallery-title">
+      <div id="chats" class="section-head">
+        <h2 id="gallery-title">Внутри Маяка</h2>
+        <div class="arrows">
+          <button type="button" class="circle prev" data-scroll="-1" aria-controls="rail" aria-label="Предыдущие экраны"><svg aria-hidden="true"><use href="#next"/></svg></button>
+          <button type="button" class="circle" data-scroll="1" aria-controls="rail" aria-label="Следующие экраны"><svg aria-hidden="true"><use href="#next"/></svg></button>
+        </div>
+      </div>
+      <ul class="rail" id="rail" aria-label="Скриншоты приложения">
+        <li><button type="button" class="shot" data-source="Гостевой чат · пример" aria-haspopup="dialog">
+          <span class="frame"><img src="assets/talk.webp" width="390" height="852" loading="lazy" decoding="async" alt="Сообщения и подтверждение доставки"></span>
+          <span class="caption">Личный чат <svg aria-hidden="true"><use href="#expand"/></svg></span>
+        </button></li>
+        <li><button type="button" class="shot" data-source="Android · HONOR" aria-haspopup="dialog">
+          <span class="frame"><img src="assets/welcome.webp" width="390" height="852" loading="lazy" decoding="async" alt="Добавление контакта по QR или звуку"></span>
+          <span class="caption">Знакомство <svg aria-hidden="true"><use href="#expand"/></svg></span>
+        </button></li>
+        <li><button type="button" class="shot" data-source="Гостевой чат · тест звука" aria-haspopup="dialog">
+          <span class="frame"><img src="assets/spectrum.webp" width="390" height="852" loading="lazy" decoding="async" alt="Частоты и ход передачи в реальном времени"></span>
+          <span class="caption">Эфир <svg aria-hidden="true"><use href="#expand"/></svg></span>
+        </button></li>
+        <li><button type="button" class="shot" data-source="Android · HONOR" aria-haspopup="dialog">
+          <span class="frame"><img src="assets/channels.webp" width="390" height="852" loading="lazy" decoding="async" alt="Звук, QR, музыка и передача через посредника"></span>
+          <span class="caption">Способы отправки <svg aria-hidden="true"><use href="#expand"/></svg></span>
+        </button></li>
+        <li><button type="button" class="shot" data-source="Android · HONOR" aria-haspopup="dialog">
+          <span class="frame"><img src="assets/verify.webp" width="390" height="852" loading="lazy" decoding="async" alt="Сверка кода на двух устройствах"></span>
+          <span class="caption">Проверка контакта <svg aria-hidden="true"><use href="#expand"/></svg></span>
+        </button></li>
+        <li><button type="button" class="shot" data-source="Android · HONOR" aria-haspopup="dialog">
+          <span class="frame"><img src="assets/bands.webp" width="390" height="852" loading="lazy" decoding="async" alt="Выбор скорости и частоты сигнала"></span>
+          <span class="caption">Профили звука <svg aria-hidden="true"><use href="#expand"/></svg></span>
+        </button></li>
+        <li><button type="button" class="shot" data-source="Android · HONOR" aria-haspopup="dialog">
+          <span class="frame"><img src="assets/timer.webp" width="390" height="852" loading="lazy" decoding="async" alt="Таймер работы микрофона при погасшем экране"></span>
+          <span class="caption">Фоновый приём <svg aria-hidden="true"><use href="#expand"/></svg></span>
+        </button></li>
+        <li><button type="button" class="shot" data-source="Android · HONOR" aria-haspopup="dialog">
+          <span class="frame"><img src="assets/settings.webp" width="390" height="852" loading="lazy" decoding="async" alt="Амплитуда сигнала, группы и аудиооткрытки"></span>
+          <span class="caption">Настройки <svg aria-hidden="true"><use href="#expand"/></svg></span>
+        </button></li>
+      </ul>
+      <div class="position" aria-hidden="true"><span></span></div>
     </section>
-    <section class="channels wrap" id="channels" aria-labelledby="channels-title">
-      <div class="section-head">
-        <h2 id="channels-title">Один сигнал. Четыре способа.</h2>
-        <p>Выберите канал, который подходит устройствам и условиям рядом.</p>
+
+    <section id="how" class="wrap how" aria-labelledby="how-title">
+      <div class="process" id="channels">
+        <h2 id="how-title">Как это работает</h2>
+        <ol>
+          <li>
+            <h3>Добавьте собеседника</h3>
+            <p>Откройте «Личные чаты». Обменяйтесь QR-кодами или найдите друг друга по звуку во вкладке «Рядом». Сверьте код на обоих экранах.</p>
+          </li>
+          <li>
+            <h3>Включите приём</h3>
+            <p>Разрешите микрофон на обоих телефонах. Отключите наушники и для начала положите телефоны в&nbsp;15–30&nbsp;см друг от друга.</p>
+          </li>
+          <li>
+            <h3>Напишите «Ты тут?»</h3>
+            <p>Динамик передаст сигнал, а микрофон второго телефона его поймает. Когда второй телефон подтвердит приём, вы увидите «Доставлено».</p>
+          </li>
+        </ol>
       </div>
-      <div class="channel-grid">
-        <article class="card"><span class="channel-icon amber" aria-hidden="true">▦</span><h3>QR-коды</h3><p>Экран и камера.</p><span class="limit">До 64 КиБ</span></article>
-        <article class="card"><span class="channel-icon lilac" aria-hidden="true">≋</span><h3>Звук</h3><p>Динамик и микрофон.</p><span class="limit">До 256 Б в режиме 1.x</span></article>
-        <article class="card"><span class="channel-icon gold" aria-hidden="true">✷</span><h3>Вспышки</h3><p>Фонарик и камера.</p><span class="limit">1 байт · пробный режим</span></article>
-        <article class="card"><span class="channel-icon mint" aria-hidden="true">◈</span><h3>QR + звук</h3><p>Два канала в одной передаче.</p><span class="limit">До 64 КиБ</span></article>
-      </div>
+      <a class="trailer" href="mayak.mp4" data-play aria-haspopup="dialog" aria-label="Смотреть видео «Я рядом», 10 секунд">
+        <img src="assets/film.webp" alt="Светящийся кит из частиц в ролике «Я рядом»" loading="lazy" width="1080" height="1920">
+        <span class="film-title">Я рядом <small>0:10</small></span>
+        <span class="film-play"><svg aria-hidden="true"><use href="#play"/></svg></span>
+      </a>
     </section>
-    <section class="story wrap" id="chats" aria-labelledby="chat-title">
-      <div class="story-art">
-        <div class="story-screen"><img src="assets/chat-810.webp" srcset="assets/chat-480.webp 480w, assets/chat-810.webp 810w" sizes="(max-width: 700px) 44vw, 215px" width="810" height="1440" alt="Экран первого разговора" loading="lazy"></div>
-        <div class="story-screen small"><img src="assets/radio-810.webp" srcset="assets/radio-480.webp 480w, assets/radio-810.webp 810w" sizes="(max-width: 700px) 44vw, 215px" width="810" height="1440" alt="Анализатор эфира и частот" loading="lazy"></div>
-      </div>
-      <div class="story-copy">
-        <p class="eyebrow"><span class="beacon-dot"></span> Новое в 2.0</p>
-        <h2 id="chat-title">Личные чаты<br>на расстоянии сигнала.</h2>
-        <p>Создайте локальный профиль, обменяйтесь QR-карточками и сверьте коды на двух экранах. После подтверждения контакта личная переписка шифруется.</p>
-        <dl class="details">
-          <div><dt>Доставка</dt><dd>Подтверждения и досылка через QR при помехах.</dd></div>
-          <div><dt>Эфир</dt><dd>Анализатор спектра и проверка связи с разными звуковыми профилями.</dd></div>
-          <div><dt>В фоне</dt><dd>Приём по явному таймеру с системным уведомлением.</dd></div>
-        </dl>
-        <a class="text-link" href="https://github.com/cj-isus/mayak-android/blob/main/docs/MAYAK2.md">Инструкция и ограничения <span aria-hidden="true">↗</span></a>
-      </div>
-    </section>
-    <section class="install wrap" aria-labelledby="install-title">
-      <div class="install-panel">
-        <div><p class="eyebrow"><span class="beacon-dot"></span> Начать передачу</p><h2 id="install-title">Два телефона.<br>И вы уже рядом.</h2><p>Установите «Маяк» на оба устройства. Выберите один канал, разрешите камеру или микрофон в зависимости от способа передачи.</p></div>
-        <div class="install-actions"><a class="button button-primary" href="https://www.rustore.ru/catalog/app/app.mayak.transfer">Страница в RuStore <span aria-hidden="true">↗</span></a><a class="button button-secondary" href="https://github.com/cj-isus/mayak-android/releases/tag/v2.0.0">Актуальный APK 2.0 <span aria-hidden="true">↓</span></a><p class="fineprint">RuStore показывает опубликованную версию. Сборка 2.0 и исходники доступны в GitHub.</p></div>
+
+    <section id="faq" class="wrap faq" aria-labelledby="faq-title">
+      <h2 id="faq-title">Частые<br> вопросы</h2>
+      <div>
+        <details><summary>Нужна ли мобильная связь?</summary><p>Нет. Два устройства рядом обмениваются сообщениями напрямую через динамик и микрофон. Можно также показать сообщение как QR-код. Для установки заранее скачайте приложение или откройте гостевую версию.</p></details>
+        <details><summary>Будет ли слышен звук?</summary><p>В режиме «Авто» Маяк выбирает один из четырёх ультразвуковых профилей. Слышимость зависит от телефона и вашего слуха. Если заметите щелчки, уменьшите амплитуду в настройках или используйте QR. Слышимый режим включается отдельно.</p></details>
+        <details><summary>На каком расстоянии работает Маяк?</summary><p>Дальность зависит от динамиков, микрофонов и обстановки. Начните с небольшого расстояния и запустите «Эфир» → «Проверить связь». Приложение сравнит четыре диапазона и подберёт подходящий для вашей пары.</p></details>
+        <details><summary>Можно попробовать без установки?</summary><p>Да. <a href="guest.html" data-guest target="_blank" rel="noopener">Откройте гостевой чат</a> на компьютере или втором телефоне и добавьте собеседника. Доступ к микрофону зависит от браузера. Пока идёт обмен, держите вкладку открытой.</p></details>
+        <details><summary>Как установить APK?</summary><p>Скачайте файл на Android 8.0 или новее и откройте его на телефоне. Здесь доступна подписанная версия 2.0.0 (7) из <a href="https://github.com/cj-isus/mayak-android/releases/tag/v2.0.0">релиза на GitHub</a>. Версия в RuStore может отличаться. Для новых чатов выберите «Личные чаты» на обоих устройствах.</p>
+        <p>SHA-256 файла <code>__SUM__</code></p></details>
       </div>
     </section>
   </main>
-  <footer class="footer wrap">
-    <a class="brand" href="#top"><img src="assets/icon.webp" alt="" width="32" height="32"><span>Маяк</span></a>
-    <div><a href="https://github.com/cj-isus/mayak-android">Исходный код</a><a href="../">Политика конфиденциальности</a><a href="https://www.rustore.ru/catalog/app/app.mayak.transfer">RuStore</a></div>
+  <footer class="wrap" id="install">
+    <a class="logo" href="#top"><svg aria-hidden="true"><use href="#brand"/></svg>Маяк <span>2.0</span></a>
+    <div class="footer-actions">
+      <a href="guest.html" data-guest target="_blank" rel="noopener">Гостевой чат <svg aria-hidden="true"><use href="#up"/></svg></a>
+      <a class="pill primary" href="mayak-2.apk" download="mayak-2.apk"><svg aria-hidden="true"><use href="#down"/></svg>Скачать APK</a>
+    </div>
   </footer>
+  <div class="wrap resources">
+    <a href="../">Политика конфиденциальности</a>
+    <a href="https://github.com/cj-isus/mayak-android/blob/main/docs/MAYAK2.md">Инструкция</a>
+    <a href="https://github.com/cj-isus/mayak-android">Исходный код</a>
+    <a href="https://www.rustore.ru/catalog/app/app.mayak.transfer">RuStore</a>
+  </div>
+
+  <dialog id="movie" closedby="any" aria-labelledby="movie-title">
+    <div class="movie-top">
+      <h2 id="movie-title">Маяк · Я рядом</h2>
+      <button type="button" class="circle" aria-label="Закрыть видео" data-close autofocus><svg aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
+    <video controls playsinline preload="none" width="1080" height="1920" aria-label="Я рядом" aria-describedby="transcript"></video>
+    <p id="transcript" class="visually-hidden">Под электронную музыку на берегу загорается маяк. Сообщение «Ты тут?» превращается в кита из светящихся частиц. На втором телефоне появляется ответ «Я рядом».</p>
+    <a class="save-film" href="mayak.mp4" download="Маяк — Я рядом.mp4">Скачать видео со звуком <svg aria-hidden="true"><use href="#down"/></svg></a>
+  </dialog>
+  <dialog id="viewer" closedby="any" aria-labelledby="view-title">
+    <div class="viewer-stage">
+      <button class="circle prev" type="button" data-step="-1" aria-label="Предыдущий скриншот"><svg aria-hidden="true"><use href="#next"/></svg></button>
+      <div class="view-body">
+        <div class="movie-top">
+          <h2 id="view-title" aria-live="polite"></h2>
+          <button class="circle" type="button" data-close autofocus aria-label="Закрыть изображение"><svg aria-hidden="true"><use href="#close"/></svg></button>
+        </div>
+        <img id="large" alt="" draggable="false">
+        <p id="source"></p>
+        <span id="counter"></span>
+      </div>
+      <button class="circle" type="button" data-step="1" aria-label="Следующий скриншот"><svg aria-hidden="true"><use href="#next"/></svg></button>
+    </div>
+  </dialog>
 </body>
 </html>
