@@ -25,6 +25,18 @@ jobs:
             https://github.com/cj-isus/mayak-android/releases/download/v2.0.0/Mayak-2.0.0-rustore.apk \
             -o "$RUNNER_TEMP/mayak.apk"
           python3 publish.py "$RUNNER_TEMP/mayak.apk" _site
+      - name: Prepare lightweight inline video and retain the original download
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -hide_banner -loglevel error -nostdin -i app/mayak.mp4 \
+            -vf "fps=30,scale=720:1280:flags=lanczos" -c:v libx264 -preset medium \
+            -pix_fmt yuv420p -crf 20 -maxrate 1800k -bufsize 2700k -g 60 \
+            -c:a copy -movflags +faststart _site/app/film.mp4
+          test -s _site/app/film.mp4
+          test "$(stat -c %s _site/app/film.mp4)" -lt 3500000
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
