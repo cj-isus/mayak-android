@@ -121,7 +121,11 @@ public final class ReceiptDesignDeviceTest {
     }
 
     private static View dialog(String title) {
-        for (View root : WindowInspector.getGlobalWindowViews()) if (text(root, title) != null) return root;
+        // A receipt has the same title on its history row and in the dialog.
+        // The activity may be the first window returned by WindowInspector.
+        for (View root : WindowInspector.getGlobalWindowViews()) {
+            if (root.findViewById(android.R.id.button1) != null && text(root, title) != null) return root;
+        }
         throw new AssertionError("Missing dialog " + title);
     }
 

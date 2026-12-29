@@ -7,7 +7,12 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.Editable;
 import android.text.InputFilter;
@@ -47,10 +52,24 @@ final class ChatView {
 
     final EditText input;
     final ChatSignalView spectrum;
-    final TextView retry;
+    private final TextView retry;
+    final SoundWidgets.Choices profiles;
 
     private final Design ui;
     private final Context context;
+    private final FrameLayout monitor, fold;
+    private final LinearLayout draftInfo;
+    private final TextView estimate;
+    private final Runnable testPair, retryAction;
+    private String recoveryAction, recoveryHint;
+    private boolean missingMic;
+    private boolean folded, autoFolded;
+    private SoundProfile selected;
+    private SoundTuning tuning;
+    private Protocol.Payload previewFile;
+    private int previewBytes = -1;
+    private TextView tryPair;
+    private PairArtView pairIllustration;
     private final ScrollView scroll;
     private final LinearLayout body;
     private final LinearLayout messages;
@@ -58,8 +77,9 @@ final class ChatView {
     private final View dot;
     private final FrameLayout send, attach;
     private final LinearLayout accessory;
-    private final SignalArtwork.Icon sendArrow, sendCheck, accessoryFile, accessoryReply;
+    private final SignalArtwork.Icon sendArrow, sendWave, accessoryFile, accessoryReply;
     private final ProgressBar spinner;
+    private final PlaybackRing playbackRing;
     private final LinearLayout transfer;
     private final TextView transferStatus, transferTime;
     private final ProgressBar transferBar;
@@ -69,23 +89,28 @@ final class ChatView {
     private String peer, serviceLabel, connectionLabel;
     private boolean listening;
     private final Runnable expirePeer = () -> { peer=null; renderStatus(); };
-    private View empty, emptyIcon;
-    private boolean compactEmpty;
+    private View empty;
+    private boolean compactEmpty, minimalEmpty;
     private TextView emptyTitle, emptyHint;
     private PopupWindow menu;
     private int pending;
     private boolean readingEnd = true;
     private boolean sending;
-    private boolean confirming;
+    private boolean preparing;
     private boolean followScheduled;
     private boolean smoothFollow;
     private boolean overLimit;
     private int sendFill, dotFill;
+    private TextView expandedDelivery;
 
-    ChatView(Design ui, LinearLayout root, LinearLayout body, LinearLayout microphone, View profiles, Runnable retryAction,
+    ChatView(Design ui, LinearLayout root, LinearLayout body, LinearLayout microphone, SoundWidgets.Choices profiles,
+             Runnable testPair, Runnable retryAction,
              String draft, Consumer<String> changeDraft, Runnable attachAction, Runnable removeAccessory,
              Runnable sendAction, java.util.function.LongPredicate seen) {
         this.ui = ui;
+        this.profiles = profiles;
+        this.testPair = testPair;
+        this.retryAction = retryAction;
         this.seen = seen;
         context = ui.context;
         this.body = body;
@@ -100,13 +125,21 @@ final class ChatView {
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(0, -2, 1);
         statusParams.leftMargin = ui.dp(8);
         microphone.addView(status, statusParams);
-        ui.add(connection, profiles, 0);
+        ui.add(connection, profiles.layout, 0);
         spectrum = new ChatSignalView(context);
+        monitor = new FrameLayout(context);
+        monitor.addView(spectrum, new FrameLayout.LayoutParams(-1,-1));
+        folded = context.getSharedPreferences("chat.appearance", Context.MODE_PRIVATE).getBoolean("foldSpectrum", false);
+        fold = action("Свернуть спектр", BACK, INK, () -> toggleChart());
+        fold.setId(R.id.chat_chart_toggle);
+        fold.setSoundEffectsEnabled(false);
+        monitor.addView(fold, new FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.TOP | Gravity.END));
+        chartState(false);
         float fontScale = context.getResources().getConfiguration().fontScale;
-        int spectrumHeight = 104 + Math.round(32 * Math.max(0, fontScale - 1));
-        int compactSpectrumHeight = spectrumHeight - 28;
-        ui.addFixed(connection,spectrum,spectrumHeight,6);
+        int spectrumHeight = 118 + Math.round(36 * Math.max(0, fontScale - 1));
+        ui.addFixed(connection, monitor, folded ? 48 : spectrumHeight, 7);
         retry = ui.button("Подключить микрофон", INK, PANEL, retryAction);
+        retry.setSoundEffectsEnabled(false);
         retry.setVisibility(View.GONE);
         ui.add(connection, retry, 4);
         root.addView(connection, 1, new LinearLayout.LayoutParams(-1, -2));
@@ -162,11 +195,18 @@ final class ChatView {
         ui.addFixed(transfer,transferBar,6,4);
         transfer.setVisibility(View.GONE);
         ui.add(composer,transfer,0);
-        counter = ui.text("", 11, MUTED, true);
+        draftInfo = ui.row();
+        draftInfo.setVisibility(View.GONE);
+        ui.inset(draftInfo, 6, 3);
+        estimate = ui.text("", 12, MINT, true);
+        estimate.setId(R.id.chat_draft_estimate);
+        draftInfo.addView(estimate, new LinearLayout.LayoutParams(0,-2,1));
+        counter = ui.text("", 12, MUTED, false);
+        counter.setId(R.id.chat_draft_bytes);
         counter.setGravity(Gravity.END);
-        counter.setPadding(0, 0, ui.dp(6), 0);
-        counter.setVisibility(View.GONE);
-        ui.add(composer, counter, 0);
+        counter.setPadding(ui.dp(6),0,0,0);
+        draftInfo.addView(counter);
+        ui.add(composer, draftInfo, 1);
 
         accessory = ui.row();
         accessory.setId(R.id.chat_draft_accessory);
@@ -196,7 +236,7 @@ final class ChatView {
         row.setGravity(Gravity.BOTTOM);
         LinearLayout field = ui.row();
         field.setGravity(Gravity.BOTTOM);
-        field.setBackground(ui.card(SURFACE, LINE, 23));
+        field.setBackground(ui.card(SURFACE, 0xff455760, 24));
         attach = action("Прикрепить файл", ATTACH, ACCENT, attachAction);
         attach.setId(R.id.chat_attach);
         field.addView(attach, new LinearLayout.LayoutParams(ui.dp(ROW_HEIGHT), ui.dp(ROW_HEIGHT)));
@@ -206,7 +246,8 @@ final class ChatView {
         input.setHintTextColor(MUTED);
         input.setTextSize(16);
         input.setBackgroundColor(Color.TRANSPARENT);
-        input.setPadding(0, ui.dp(13), ui.dp(12), ui.dp(12));
+        input.setPadding(0, ui.dp(12), ui.dp(12), ui.dp(12));
+        input.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         input.setHint("Сообщение");
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE |
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -218,7 +259,7 @@ final class ChatView {
         input.setText(draft);
         input.setSelection(input.length());
         input.setOnFocusChangeListener((view, focused) ->
-                field.setBackground(ui.card(SURFACE, focused ? ACCENT : LINE, 23)));
+                field.setBackground(ui.card(SURFACE, focused ? ACCENT : 0xff455760, 24)));
         input.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
@@ -233,9 +274,11 @@ final class ChatView {
         send.setId(R.id.chat_send);
         send.setSoundEffectsEnabled(false);
         sendArrow = icon(UP, DARK_INK, 23);
-        sendCheck = icon(CHECK, DARK_INK, 22);
+        sendWave = icon(SOUND, DARK_INK, 20);
+        playbackRing = new PlaybackRing(context);
         send.addView(sendArrow, new FrameLayout.LayoutParams(-1, -1));
-        send.addView(sendCheck, new FrameLayout.LayoutParams(-1, -1));
+        send.addView(sendWave, new FrameLayout.LayoutParams(-1, -1));
+        send.addView(playbackRing, new FrameLayout.LayoutParams(-1,-1));
         spinner = new ProgressBar(context, null, android.R.attr.progressBarStyleSmall);
         spinner.setIndeterminateTintList(ColorStateList.valueOf(DARK_INK));
         spinner.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -255,24 +298,42 @@ final class ChatView {
             int room = interior - composer.getHeight();
             // Leave room to read a message while composing or when a hardware error takes up a row.
             int monitorRoom = room - (retry.isShown() ? retry.getHeight() : 0);
-            int chartHeight = monitorRoom >= ui.dp(spectrumHeight + 48 + 114) ? spectrumHeight
-                    : !keyboard && monitorRoom >= ui.dp(compactSpectrumHeight + 48 + 56) ? compactSpectrumHeight : 0;
-            int chartVisibility = chartHeight > 0 ? View.VISIBLE : View.GONE;
-            if (chartHeight > 0 && spectrum.getLayoutParams().height != ui.dp(chartHeight)) {
-                var chartParams = spectrum.getLayoutParams();
-                chartParams.height = ui.dp(chartHeight);
-                spectrum.setLayoutParams(chartParams);
+            int profileHeight = Math.max(ui.dp(54), profiles.layout.getHeight());
+            int chartRoom = monitorRoom - profileHeight - ui.dp(11);
+            boolean small = keyboard || chartRoom < ui.dp(spectrumHeight + 150);
+            if (small != autoFolded) {
+                autoFolded = small;
+                chartState(false);
             }
-            if (spectrum.getVisibility() != chartVisibility) spectrum.setVisibility(chartVisibility);
-            int choices = keyboard && monitorRoom < ui.dp(158) ? View.GONE : View.VISIBLE;
-            if (profiles.getVisibility() != choices) profiles.setVisibility(choices);
+            int chartHeight = chartRoom < ui.dp(110) ? 0 : folded || small ? 48 : spectrumHeight;
+            int chartVisibility = chartHeight > 0 && recoveryAction == null ? View.VISIBLE : View.GONE;
+            if (chartHeight > 0 && monitor.getLayoutParams().height != ui.dp(chartHeight)) {
+                var chartParams = monitor.getLayoutParams();
+                chartParams.height = ui.dp(chartHeight);
+                monitor.setLayoutParams(chartParams);
+            }
+            if (monitor.getVisibility() != chartVisibility) monitor.setVisibility(chartVisibility);
+            int choices = keyboard && monitorRoom < profileHeight + ui.dp(82) ? View.GONE : View.VISIBLE;
+            if (profiles.layout.getVisibility() != choices) profiles.layout.setVisibility(choices);
             int lines = keyboard && interior < ui.dp(190) ? 2 : 4;
             if (input.getMaxLines() != lines) input.setMaxLines(lines);
             if (empty != null) {
-                boolean compact = keyboard && scroll.getHeight() < ui.dp(186 * fontScale);
-                if (compact != compactEmpty) {
+                int height = scroll.getHeight();
+                boolean compact = height < ui.dp(236 + 52 * fontScale) || keyboard;
+                boolean minimal = keyboard || height < ui.dp(100 + 35 * fontScale);
+                // Preserve the pair shortcut even when large text makes the four profiles wrap.
+                int spare = height - ui.dp((minimal ? 32 : 92) + 35 * fontScale);
+                int artHeight = compact ? Math.min(ui.dp(minimal ? 56 : 80), spare) : ui.dp(118);
+                int artVisible = artHeight >= ui.dp(46) ? View.VISIBLE : View.GONE;
+                if (pairIllustration.getVisibility() != artVisible) pairIllustration.setVisibility(artVisible);
+                if (artVisible == View.VISIBLE && pairIllustration.getLayoutParams().height != artHeight) {
+                    var artParams = pairIllustration.getLayoutParams();
+                    artParams.height = artHeight;
+                    pairIllustration.setLayoutParams(artParams);
+                }
+                if (compact != compactEmpty || minimal != minimalEmpty) {
                     compactEmpty = compact;
-                    emptyIcon.setVisibility(compact ? View.GONE : View.VISIBLE);
+                    minimalEmpty = minimal;
                     emptyTitle.setVisibility(compact ? View.GONE : View.VISIBLE);
                     renderStatus();
                 }
@@ -288,29 +349,86 @@ final class ChatView {
             }
         });
         connection("Подключаем микрофон…", false, false);
-        updateDraft(0, false, false);
+        updateDraft(0, false, false, null);
+    }
+
+    void profile(SoundProfile profile, SoundTuning tuning) {
+        selected = profile;
+        this.tuning = tuning;
+        previewBytes = -1;
+        // The current AudioTrack keeps its original band even if the next draft is reconfigured.
+        if (!sending) spectrum.profile(profile, tuning.highBand());
+        renderStatus();
+    }
+
+    private void toggleChart() {
+        if (autoFolded) return;
+        folded = !folded;
+        context.getSharedPreferences("chat.appearance", Context.MODE_PRIVATE).edit()
+                .putBoolean("foldSpectrum", folded).apply();
+        chartState(true);
+        monitor.requestLayout();
+    }
+
+    private void chartState(boolean animate) {
+        spectrum.folded(folded || autoFolded);
+        fold.setVisibility(autoFolded ? View.GONE : View.VISIBLE);
+        fold.setContentDescription(folded ? "Развернуть спектр" : "Свернуть спектр");
+        View chevron = fold.getChildAt(0);
+        chevron.animate().cancel();
+        int angle = folded ? -90 : 90;
+        if (animate && ValueAnimator.areAnimatorsEnabled()) chevron.animate().rotation(angle).setDuration(180).start();
+        else chevron.setRotation(angle);
     }
 
     void connection(String message, boolean listening, boolean sending) {
         boolean starting=sending && !this.sending;
+        if (!sending && this.sending && selected != null) spectrum.profile(selected, tuning.highBand());
+        if (recoveryAction != null) {
+            recoveryAction = recoveryHint = null;
+            missingMic = false;
+            monitor.requestLayout();
+        }
+        if (!sending && pairIllustration != null) pairIllustration.playback(null);
         this.sending = sending;
         this.listening=listening;
         connectionLabel=message;
         serviceLabel=null;
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         renderStatus();
-        spectrum.mode(listening || sending,sending);
+        boolean queued = sending && message.startsWith("Принимаю сигнал");
+        spectrum.mode(listening || sending, sending && !queued);
         transfer.setVisibility(sending ? View.VISIBLE : View.GONE);
-        if(starting) {
-            transferStatus.setText("Подготовка сигнала…"); transferTime.setText("");
+        if (starting || sending && preparing) {
+            preparing = true;
+            transferStatus.setText(queued ? "Ждём свободный эфир…" : "Подготовка сигнала…");
+            transferTime.setText("");
             transferBar.setIndeterminate(true);
             transferBar.setProgress(0);
-        }
+        } else if (!sending) preparing = false;
         renderSend();
+    }
+
+    void unavailable(String message, boolean permission, boolean settings) {
+        connection(permission ? "Нет доступа к микрофону" : empty != null ? "Чат приостановлен" : message, false, false);
+        missingMic = permission;
+        recoveryAction = !permission ? "Повторить подключение" : settings ? "Открыть настройки" : "Разрешить доступ";
+        recoveryHint = !permission ? message : settings
+                ? "В настройках приложения откройте «Разрешения» и включите микрофон."
+                : "Микрофон нужен для приёма сообщений и подтверждений от второго телефона.";
+        retry.setText(recoveryAction);
+        monitor.requestLayout();
+        renderStatus();
     }
 
     void position(ChatPlayback.Position p) {
         if(!sending) return;
+        if (preparing) {
+            preparing = false;
+            renderSend();
+        }
+        playbackRing.progress((float) p.played() / p.total());
+        if (pairIllustration != null) pairIllustration.playback(p);
         String step=p.gap() ? "Пауза" : "Пакет "+p.packet()+"/"+p.packets();
         if(p.copies()>1) step+=" · копия "+p.copy()+"/"+p.copies();
         String timing=p.percent()+"% · "+p.secondsLeft()+" с";
@@ -335,32 +453,62 @@ final class ChatView {
         String value=serviceLabel!=null && !sending ? "Служебный эфир · "+serviceLabel :
                 listening && peer!=null ? "На связи · "+peer : connectionLabel;
         if(!TextUtils.equals(value,status.getText())) status.setText(value);
-        int color = sending || serviceLabel != null ? ACCENT : listening ? MINT : MUTED;
+        int color = recoveryAction != null ? GOLD : sending || serviceLabel != null ? ACCENT : listening ? MINT : MUTED;
         if (color != dotFill) {
             dot.setBackground(ui.card(color, 0, 3));
             dotFill = color;
         }
+        // With a history or a small keyboard viewport, pin recovery above the messages.
+        retry.setVisibility(recoveryAction != null && (empty == null || minimalEmpty) ? View.VISIBLE : View.GONE);
         if (emptyHint != null) {
-            String title = sending ? "Передаём сообщение" : peer != null && listening ? "Собеседник на связи" : "Начните разговор";
-            String hint = sending ? "Ход передачи виден под перепиской." : !listening ? connectionLabel : peer != null
-                    ? "Напишите первое сообщение." : "Откройте звуковой чат на втором телефоне и положите устройства рядом.";
-            if (compactEmpty) hint = sending ? "Передаём сообщение…" : "Пока нет сообщений";
+            String title = sending ? "Передаём сообщение" : peer != null && listening ? "Собеседник на связи"
+                    : listening ? "Начните разговор" : "Звуковой чат";
+            String hint = sending ? "Оставьте телефоны рядом до конца передачи." : !listening ? connectionLabel : peer != null
+                    ? "Напишите первое сообщение." : "Откройте звуковой чат на втором телефоне и положите его рядом.";
+            if (compactEmpty && listening) hint = peer != null ? "Собеседник на связи" : "Откройте чат на обоих телефонах.";
+            if (minimalEmpty && listening && selected != null) hint = selected.label + " · " + selected.bandLabel(tuning.highBand());
+            if (compactEmpty && sending) hint = "Передаём сообщение…";
+            if (recoveryAction != null) {
+                title = missingMic ? "Включите микрофон" : "Подключение прервано";
+                hint = recoveryHint;
+            }
             if (!TextUtils.equals(title, emptyTitle.getText())) emptyTitle.setText(title);
             if (!TextUtils.equals(hint, emptyHint.getText())) emptyHint.setText(hint);
+            pairIllustration.linked(peer != null && listening);
+            pairIllustration.blocked(missingMic);
+            String primary = recoveryAction == null ? "Проверить связь" : recoveryAction;
+            if (!TextUtils.equals(tryPair.getText(),primary)) tryPair.setText(primary);
+            boolean show = recoveryAction != null || !sending && listening && selected != null && selected.fixedBand();
+            tryPair.setVisibility(!minimalEmpty && show ? View.VISIBLE : View.GONE);
         }
     }
 
-    void updateDraft(int bytes, boolean canSend, boolean fileLoading) {
+    void updateDraft(int bytes, boolean canSend, boolean fileLoading, Protocol.Payload file) {
         boolean invalid = bytes > Protocol.MAX_SOUND;
-        boolean hadCounter = counter.getVisibility() == View.VISIBLE;
-        if (fileLoading || bytes >= Protocol.MAX_SOUND - 64) {
-            String budget = invalid ? "Сократите на " + (bytes - Protocol.MAX_SOUND) + " Б"
-                    : context.getString(R.string.chat_byte_count, bytes, Protocol.MAX_SOUND);
-            counter.setText(fileLoading ? "Читаем файл…" : budget);
-            counter.setTextColor(invalid && !fileLoading ? Design.ERROR : MUTED);
-            counter.setVisibility(View.VISIBLE);
-            if (!hadCounter) arrive(counter, 4, .98f);
-        } else if (hadCounter) counter.setVisibility(View.GONE);
+        boolean wasVisible = draftInfo.getVisibility() == View.VISIBLE;
+        boolean visible = fileLoading || invalid || !sending && bytes > 0 && selected != null;
+        draftInfo.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (visible && (!wasVisible || bytes != previewBytes || previewFile != file || fileLoading)) {
+            previewBytes = fileLoading ? -1 : bytes;
+            previewFile = file;
+            counter.setText(fileLoading ? "" : context.getString(R.string.chat_byte_count, bytes, Protocol.MAX_SOUND));
+            counter.setTextColor(invalid ? Design.ERROR : bytes > Protocol.MAX_SOUND - 32 ? GOLD : MUTED);
+            estimate.setTextColor(invalid ? Design.ERROR : MINT);
+            if (fileLoading) estimate.setText("Читаем файл…");
+            else if (invalid) estimate.setText("Сократите на " + (bytes - Protocol.MAX_SOUND) + " Б");
+            else {
+                var plan = ChatPlayback.draft(bytes, file, selected, tuning);
+                String kind = plan.compact() ? "Короткий кадр" : "Пакетов " + plan.packets();
+                var config = context.getResources().getConfiguration();
+                if (config.fontScale > 1.24f) kind = plan.compact() ? "Короткий" : "Пакетов " + plan.packets();
+                String time = "≈ " + plan.duration();
+                estimate.setText(config.screenWidthDp / config.fontScale < 230 ? time : time + "  ·  " + kind);
+                estimate.setContentDescription("До возврата к приёму около " + plan.duration() +
+                        ". Пакетов " + plan.packets() + ", копий " + plan.copies());
+            }
+            if (fileLoading || invalid) estimate.setContentDescription(null);
+            if (!wasVisible) arrive(draftInfo, 4, .98f);
+        }
         if (invalid != overLimit) {
             ViewCompat.setStateDescription(input, invalid ? "Превышен звуковой лимит" : null);
             overLimit = invalid;
@@ -370,7 +518,7 @@ final class ChatView {
         attach.setEnabled(!fileLoading);
         attach.setAlpha(fileLoading ? .6f : 1);
         renderSend();
-        if (!wasEnabled && canSend && !confirming) arrive(sendArrow, 3, .78f);
+        if (!wasEnabled && canSend && !sending) arrive(sendArrow, 3, .78f);
     }
 
     void draftAccessory(Protocol.Payload file, String quote, boolean animate) {
@@ -398,39 +546,37 @@ final class ChatView {
 
     void played() {
         connection("Воспроизведено · включаем микрофон",false,false);
-        confirming = true;
-        renderSend();
-        arrive(sendCheck, 3, .72f);
-        send.postDelayed(() -> {
-            confirming = false;
-            renderSend();
-        }, 440);
     }
 
     private void renderSend() {
-        int fill = confirming ? MINT : send.isEnabled() || sending ? ACCENT : 0xff47555c;
+        int fill = send.isEnabled() || sending ? ACCENT : 0xff526068;
         if (fill != sendFill) {
             send.setBackground(ui.ripple(ui.card(fill, 0, 24), 24));
             sendFill = fill;
         }
-        send.setContentDescription(confirming ? "Сигнал воспроизведён" : sending ? "Отправка" : "Отправить");
-        sendCheck.setVisibility(confirming ? View.VISIBLE : View.INVISIBLE);
-        sendArrow.setVisibility(!sending && !confirming ? View.VISIBLE : View.INVISIBLE);
-        spinner.setVisibility(sending && !confirming ? View.VISIBLE : View.GONE);
+        send.setContentDescription(sending ? "Отправка" : "Отправить");
+        boolean waiting = preparing && ValueAnimator.areAnimatorsEnabled();
+        sendWave.setVisibility(sending && !waiting ? View.VISIBLE : View.INVISIBLE);
+        playbackRing.setVisibility(sending && !preparing ? View.VISIBLE : View.INVISIBLE);
+        sendArrow.setVisibility(sending ? View.INVISIBLE : View.VISIBLE);
+        spinner.setVisibility(sending && waiting ? View.VISIBLE : View.GONE);
     }
 
-    void append(Protocol.Payload payload, boolean received, long id, boolean needsSeen, String time, boolean animate, boolean trim,
+    void append(Protocol.Payload payload, boolean received, long id, boolean needsSeen, String time, int stage, boolean animate, boolean trim,
                 Runnable copy, Consumer<String> reply, Runnable save) {
         boolean follow = readingEnd || !received;
         if (empty != null) {
             messages.removeView(empty);
             empty = null;
-            emptyIcon = null;
+            pairIllustration = null;
+            tryPair = null;
             emptyTitle = null;
             emptyHint = null;
             body.setGravity(Gravity.BOTTOM);
         } else if (trim) {
             View oldest = messages.getChildAt(0);
+            if (expandedDelivery != null && oldest.findViewById(R.id.chat_delivery_details) == expandedDelivery)
+                expandedDelivery = null;
             if(oldest.getTag() instanceof Long key) { labels.remove(key); unread.remove(key); }
             LinearLayout.LayoutParams margins = (LinearLayout.LayoutParams) oldest.getLayoutParams();
             int removedHeight = oldest.getHeight() + margins.topMargin + margins.bottomMargin;
@@ -448,7 +594,8 @@ final class ChatView {
         surface.setCornerRadii(new float[]{large, large, large, large,
                 received ? large : small, received ? large : small,
                 received ? small : large, received ? small : large});
-        bubble.setBackground(surface);
+        bubble.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(0x20ffffff), surface, null));
         ui.inset(bubble, 12, 8);
         String value = payload.preview();
         int quoteEnd = payload.kind == Protocol.Kind.TEXT && value.startsWith("> ") ? value.indexOf('\n') : -1;
@@ -471,6 +618,31 @@ final class ChatView {
         TextView meta = ui.text(time, 12, received ? MUTED : ACCENT, false);
         meta.setGravity(Gravity.END);
         ui.add(bubble, meta, 5);
+        if (!received && id != 0) {
+            var details = ui.text("", 13, 0xffe6dff6, false);
+            details.setId(R.id.chat_delivery_details);
+            details.setVisibility(View.GONE);
+            details.setMaxWidth(ui.dp(248));
+            details.setBackground(ui.card(QUOTE_SURFACE, 0, 10));
+            ui.inset(details, 9, 7);
+            ui.add(bubble, details, 6);
+            meta.setTag(details);
+            styleReceipt(meta, stage);
+            if (!isFile) {
+                bubble.setSoundEffectsEnabled(false);
+                bubble.setOnClickListener(v -> {
+                    if (expandedDelivery != null) expandedDelivery.setVisibility(View.GONE);
+                    expandedDelivery = expandedDelivery == details ? null : details;
+                    if (expandedDelivery == details) {
+                        details.setVisibility(View.VISIBLE);
+                        arrive(details, 3, .98f);
+                        if (readingEnd) goToEnd(false);
+                    }
+                });
+                ViewCompat.replaceAccessibilityAction(bubble, AccessibilityActionCompat.ACTION_CLICK,
+                        "Пояснение к статусу доставки", null);
+            }
+        }
         if (isFile) {
             bubble.setOnClickListener(view -> save.run());
             ViewCompat.replaceAccessibilityAction(bubble, AccessibilityActionCompat.ACTION_CLICK, "Сохранить файл", null);
@@ -507,6 +679,88 @@ final class ChatView {
         TextView label=labels.get(id);
         if(label!=null && !TextUtils.equals(label.getText(),value)) label.setText(value);
     }
+
+    void receipt(long id, String value, int stage) {
+        TextView label = labels.get(id);
+        if (label == null || !(label.getTag() instanceof TextView)) return;
+        label.setText(value);
+        styleReceipt(label, stage);
+        arrive(label, 2, .98f);
+    }
+
+    private void styleReceipt(TextView label, int stage) {
+        boolean seen = stage == ChatLink.SEEN, delivered = stage == ChatLink.DELIVERED;
+        int color = seen ? MINT : delivered ? ACCENT : 0xffc7bed7;
+        TextView details = (TextView) label.getTag();
+        details.setText(seen ? "Сообщение появилось на экране собеседника." :
+                delivered ? "Второй телефон принял сообщение. Отметки просмотра пока нет." :
+                "Ваш телефон передал сигнал. Подтверждение от второго телефона пока не пришло.");
+        label.setTextColor(color);
+        label.setCompoundDrawablePadding(ui.dp(4));
+        label.setCompoundDrawablesRelative(null, null, new ReceiptMark(stage, color, ui.dp(17)), null);
+    }
+
+    private static final class ReceiptMark extends Drawable {
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int state;
+        ReceiptMark(int state, int color, int size) {
+            this.state = state;
+            setBounds(0,0,size,size);
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+            stroke.setStrokeWidth(1.7f);
+            stroke.setColor(color);
+        }
+        @Override public void draw(Canvas c) {
+            c.save();
+            c.translate(getBounds().left, getBounds().top);
+            c.scale(getBounds().width()/20f, getBounds().height()/20f);
+            if (state == ChatLink.SEEN || state == ChatLink.DELIVERED) {
+                float x = state == ChatLink.SEEN ? 1 : 4;
+                c.drawLine(x,10,x+4,14,stroke);
+                c.drawLine(x+4,14,x+12,5.5f,stroke);
+                if (state == ChatLink.SEEN) {
+                    c.drawLine(9,12.5f,10.5f,14,stroke);
+                    c.drawLine(10.5f,14,18.5f,5.5f,stroke);
+                }
+            } else {
+                for (int i=0;i<5;i++) {
+                    float height = barHeight(i);
+                    c.drawLine(3+3.5f*i,10-height,3+3.5f*i,10+height,stroke);
+                }
+            }
+            c.restore();
+        }
+        private static float barHeight(int i) { return i==2 ? 6 : (i==1 || i==3) ? 3.5f : 1.5f; }
+        @Override public void setAlpha(int alpha) { stroke.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter filter) { stroke.setColorFilter(filter); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    /** The circular fill follows the audio playback head, never a wall-clock animation. */
+    private static final class PlaybackRing extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float pad;
+        private float fraction;
+        PlaybackRing(Context context) {
+            super(context);
+            float density = getResources().getDisplayMetrics().density;
+            pad = density * 4.5f;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(2.4f*density);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+        void progress(float value) {
+            fraction = Math.max(0, Math.min(1, value));
+            invalidate();
+        }
+        @Override protected void onDraw(Canvas canvas) {
+            p.setColor(0x30231d30);
+            canvas.drawCircle(getWidth()/2f, getHeight()/2f, getWidth()/2f-pad, p);
+            p.setColor(DARK_INK);
+            canvas.drawArc(pad,pad,getWidth()-pad,getHeight()-pad,-90,360*fraction,false,p);
+        }
+    }
     void visibleMessages() {
         if(unread.isEmpty() || !scroll.isShown() || !scroll.hasWindowFocus()) return;
         Rect rect=new Rect();
@@ -542,20 +796,31 @@ final class ChatView {
     private void showEmpty() {
         LinearLayout welcome = ui.col();
         welcome.setGravity(Gravity.CENTER_HORIZONTAL);
-        SignalArtwork.Icon mark = icon(SOUND, ACCENT, 25);
-        emptyIcon = mark;
-        mark.setBackground(ui.card(OUTGOING, OUTLINE, 16));
-        welcome.addView(mark, new LinearLayout.LayoutParams(ui.dp(46), ui.dp(46)));
-        emptyTitle = ui.text("", 19, INK, true);
+        pairIllustration = new PairArtView(context);
+        pairIllustration.setId(R.id.chat_pair_art);
+        welcome.addView(pairIllustration, new LinearLayout.LayoutParams(-1, ui.dp(118)));
+        emptyTitle = ui.text("", 21, INK, true);
         emptyTitle.setGravity(Gravity.CENTER);
-        ui.add(welcome, emptyTitle, 10);
+        ui.add(welcome, emptyTitle, 7);
         TextView hint = ui.text("", 14, MUTED, false);
         emptyHint = hint;
         hint.setGravity(Gravity.CENTER);
-        hint.setMaxWidth(ui.dp(310));
+        hint.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
+        hint.setMaxWidth(ui.dp(292));
         LinearLayout.LayoutParams hintPosition = new LinearLayout.LayoutParams(-2,-2);
         hintPosition.setMargins(ui.dp(12), ui.dp(5), ui.dp(12), 0);
         welcome.addView(hint, hintPosition);
+        tryPair = ui.button("Проверить связь", ACCENT, SoundWidgets.LILAC, () -> {
+            if (recoveryAction != null) retryAction.run();
+            else testPair.run();
+        });
+        tryPair.setId(R.id.chat_pair_shortcut);
+        tryPair.setSoundEffectsEnabled(false);
+        tryPair.setTextSize(14);
+        ui.inset(tryPair, 19, 8);
+        LinearLayout.LayoutParams pairParams = new LinearLayout.LayoutParams(-2,-2);
+        pairParams.topMargin = ui.dp(14);
+        welcome.addView(tryPair, pairParams);
         ui.add(messages, welcome, 0);
         empty = welcome;
     }

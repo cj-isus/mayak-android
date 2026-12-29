@@ -31,7 +31,9 @@ final class ChatSignalView extends View {
     private final Rect historySource = new Rect();
     private final RectF historyTarget = new RectF();
     private int nextRow;
-    private boolean zoom = true, transmitting, active;
+    private boolean zoom = true, transmitting, active, folded;
+    private int bandIndex = -2;
+    private String range = "";
     private ChatSpectrum.Frame current, previous;
     private String source = "МИКРОФОН", peakLabel = "—", levelLabel = "";
     private int peakBin = -1, peakDb;
@@ -43,16 +45,27 @@ final class ChatSignalView extends View {
         sp=getResources().getDisplayMetrics().scaledDensity;
         setId(R.id.chat_spectrum);
         setFocusable(true);
+        setSoundEffectsEnabled(false);
         setOnClickListener(v -> setZoom(!zoom));
         Design ui = new Design(context);
-        setBackground(ui.card(0xff142328, Design.LINE, 14));
+        setBackground(ui.surface(0xff172d31,0xff122126,0xff34494c,18));
         setForeground(ui.ripple(ui.card(android.graphics.Color.TRANSPARENT, 0, 14), 14));
         setTooltipText("Переключить шкалу 0–24 / 18–24 кГц");
         resetHistory();
         describe();
     }
-    void profile(SoundProfile profile) {
-        setZoom(profile == SoundProfile.QUIET || profile == SoundProfile.ULTRA);
+    void profile(SoundProfile profile, boolean highBand) {
+        int next = profile == SoundProfile.QUIET ? 0 : profile == SoundProfile.ULTRA ? (highBand ? 2 : 1) : -1;
+        if (next != bandIndex) setZoom(profile.fixedBand());
+        bandIndex = next;
+        range = profile.fixedBand() ? profile.bandLabel(highBand) : "Слышимые тоны";
+        describe();
+        invalidate();
+    }
+
+    void folded(boolean value) {
+        folded = value;
+        invalidate();
     }
     private void setZoom(boolean upperBand) {
         if (zoom == upperBand) return;
@@ -99,7 +112,9 @@ final class ChatSignalView extends View {
     private void describe() {
         String reading = current == null ? "нет данных" : peakBin < 0 ? "фоновый шум"
                 : "пик " + peakLabel + ", " + levelLabel;
-        setContentDescription(source+", "+(zoom ? "18–24" : "0–24")+" кГц, "+reading+". Нажмите для смены шкалы");
+        setContentDescription(source+", "+(zoom ? "18–24" : "0–24")+" кГц, "+reading
+                +(range.isEmpty() ? "" : ". " + (bandIndex < 0 ? "" : "Полоса отправки ") + range)
+                +". Нажмите для смены шкалы");
     }
     @Override public CharSequence getAccessibilityClassName() { return android.widget.Button.class.getName(); }
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) { gradient(); }
@@ -122,21 +137,44 @@ final class ChatSignalView extends View {
     }
     @Override protected void onDraw(Canvas c) {
         float w=getWidth(), h=getHeight(), left=12*dp, right=w-left;
-        float heading = 6*dp + 12*sp, top = heading + 7*dp;
+        float heading = (folded ? h/2 : 19*dp) + 4*sp, top = heading + 8*dp;
         float labelBaseline = h - 6*dp, historyBottom = labelBaseline - 10*sp - 4*dp;
         float historyTop = historyBottom - 12*dp, base = historyTop - 4*dp;
         p.setStyle(Paint.Style.FILL);
-        p.setTypeface(HEADING);
-        text(c,source,left,heading,active ? accent() : Design.MUTED,11,Paint.Align.LEFT);
-        float sourceEnd = left + p.measureText(source);
         p.setTypeface(NUMBER);
-        text(c,peakLabel,right,heading,Design.INK,13,Paint.Align.RIGHT);
-        float levelEnd = right - p.measureText(peakLabel) - 8*dp;
-        p.setTypeface(Typeface.DEFAULT);
+        float peakEnd = w - 46*dp;
+        text(c,peakLabel,peakEnd,heading,Design.INK,13,Paint.Align.RIGHT);
+        float levelEnd = peakEnd - p.measureText(peakLabel) - 9*dp;
+        float xLabel = left;
+        p.setTypeface(HEADING);
         p.setTextSize(10*sp);
-        if (levelEnd - p.measureText(levelLabel) > sourceEnd + 8*dp)
+        boolean hasRange = !range.isEmpty() && p.measureText(range) + left < levelEnd;
+        float rangeWidth = hasRange ? p.measureText(range) + 8*dp : 0;
+        if (xLabel + p.measureText(source) + rangeWidth <= levelEnd) {
+            text(c,source,xLabel,heading,active ? accent() : Design.MUTED,10,Paint.Align.LEFT);
+            xLabel += p.measureText(source) + 8*dp;
+        }
+        if (hasRange) {
+            text(c,range,xLabel,heading,bandIndex < 0 ? Design.GOLD : Channel.SOUND.color,10,Paint.Align.LEFT);
+            xLabel += p.measureText(range);
+        }
+        p.setTextSize(10*sp);
+        boolean levelFits = levelEnd - p.measureText(levelLabel) > xLabel + 8*dp;
+        if (levelFits)
             text(c,levelLabel,levelEnd,heading,Design.MUTED,10,Paint.Align.RIGHT);
-        if (base < top + 8*dp) return;
+        if (folded || base < top + 8*dp) return;
+        p.setTypeface(Typeface.DEFAULT);
+        // A shaded band is the selected transmitter range. The trace and peak use measured samples only.
+        if (bandIndex >= 0) {
+            float start = zoom ? 18000 : 0;
+            float scale = (right-left)/(24000-start);
+            float x = left + ((float) ChatDiagnostics.startHz(bandIndex) - start)*scale;
+            float end = x + 15 * ChatSpectrum.HZ * scale;
+            p.setColor(0x24cab7ff);
+            c.drawRoundRect(x, top, end, base, 3*dp, 3*dp, p);
+            p.setColor(0xffcbb6ff);
+            c.drawRoundRect(x, top, end, top+1.6f*dp, dp, dp, p);
+        }
         for(int i=0;i<=3;i++){
             float x=left+(right-left)*i/3;
             p.setColor(0xff34474a); p.setStrokeWidth(dp*.65f); c.drawLine(x,top,x,base,p);
@@ -151,6 +189,10 @@ final class ChatSignalView extends View {
         text(c,"24 кГц ⇄",right,labelBaseline,Design.MUTED,11,Paint.Align.RIGHT);
         if(previous!=null) drawTrace(c,previous,left,right,top,base,true);
         if(current!=null) drawTrace(c,current,left,right,top,base,false);
+        if (!levelFits && !levelLabel.isEmpty()) {
+            boolean low = peakBin < (zoom ? 448 : 256);
+            text(c,levelLabel,low ? right : left,top+9*sp,Design.INK,10,low ? Paint.Align.RIGHT : Paint.Align.LEFT);
+        }
         // Recent spectra stack vertically. The newest slice is always at the bottom.
         float split = historyTop + (historyBottom-historyTop)*(HISTORY_ROWS-nextRow)/HISTORY_ROWS;
         drawHistory(c, left, right, historyTop, split, nextRow, HISTORY_ROWS);

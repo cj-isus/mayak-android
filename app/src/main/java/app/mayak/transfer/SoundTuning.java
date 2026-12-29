@@ -61,7 +61,7 @@ record SoundTuning(int level, int gapMs, int copies, int turnaroundMs, boolean s
         SharedPreferences prefs = preferences(context, profile);
         return new SoundTuning(read(prefs, Control.LEVEL), read(prefs, Control.GAP),
                 prefs.getInt(Control.COPIES.name(), defaultCopies(profile)), read(prefs, Control.TURNAROUND),
-                prefs.getBoolean("shortText", profile == SoundProfile.ULTRA),
+                prefs.getBoolean("shortText", profile.fixedBand()),
                 profile == SoundProfile.ULTRA && prefs.getBoolean("highBand", false));
     }
 

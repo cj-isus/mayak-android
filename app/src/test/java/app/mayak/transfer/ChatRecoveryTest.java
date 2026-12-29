@@ -7,6 +7,91 @@ import java.util.Random;
 import org.junit.Test;
 
 public final class ChatRecoveryTest {
+    private ChatLink.Message quiet(boolean compact) {
+        return new ChatLink.Message(message.payload(), SoundProfile.QUIET,
+                new SoundTuning(18, 500, 1, 250, compact), id);
+    }
+
+    @Test public void shortQuietPacketRetriesWithOriginalIdAndStopsOnLateAck() {
+        sender.profile(SoundProfile.QUIET);
+        sender.opened(0);
+        sender.sent(quiet(true), 1000);
+        assertNull(sender.next(10999));
+        var repeat = retry(sender, 1, 15000);
+        assertEquals(id, repeat.message().id());
+        assertEquals(SoundProfile.QUIET, repeat.message().profile());
+        assertTrue(sender.heard(new ChatLink.Control(ChatLink.SEEN, receiver.self, id, "Peer"), 15001));
+        assertFalse(sender.stillNeeded(repeat));
+        assertNull(sender.next(90000));
+    }
+
+    @Test public void duplicateInQuietModeRefreshesLostAckWithoutWaitingForScheduledRepetition() {
+        receiver.profile(SoundProfile.QUIET);
+        receiver.opened(0);
+        receiver.receipt(id, ChatLink.SEEN, 1000);
+        var ack = control(receiver, ChatLink.SEEN, 3500);
+        receiver.finished(ack, true, 9500);
+        receiver.duplicate(id, 18000);
+        assertEquals(ack, control(receiver, ChatLink.SEEN, 21000));
+    }
+
+    @Test public void fullLengthQuietMessageStillUsesProbeBeforeExpensiveRetransmission() {
+        sender.profile(SoundProfile.QUIET);
+        sender.opened(0);
+        sender.sent(quiet(false), 0);
+        assertNull(sender.next(15000));
+        assertEquals(id, control(sender, ChatLink.CHECK, 24000).reference());
+    }
+
+    @Test public void leavingQuietModeCancelsLowerFrequencyResends() {
+        sender.profile(SoundProfile.QUIET);
+        sender.opened(0);
+        sender.sent(quiet(true), 0);
+        var repeat = retry(sender, 1, 15000);
+        sender.profile(SoundProfile.ULTRA);
+        assertFalse(sender.stillNeeded(repeat));
+        sender.sent(quiet(true), 15500);
+        assertFalse(sender.next(30000) instanceof ChatLink.Retry);
+    }
+
+    @Test public void quietChatUsesTheSameBandAndListensBetweenMessages() {
+        receiver.profile(SoundProfile.QUIET);
+        receiver.opened(0);
+        assertEquals(SoundProfile.QUIET, receiver.controlProfile());
+        assertNull(receiver.next(20_000));
+        receiver.receipt(id, ChatLink.SEEN, 21_000);
+        var ack = control(receiver, ChatLink.SEEN, 24_000);
+        assertEquals(ack, ChatLink.parse(ack.bytes()));
+        receiver.finished(ack, true, 30_000);
+        assertNull(receiver.next(55_000));
+        receiver.reply(id, ChatLink.SEEN, 56_000);
+        control(receiver, ChatLink.SEEN, 59_000);
+    }
+
+    @Test public void quietChatProtectsTheReturnSlotButDoesNotBlockTyping() {
+        sender.profile(SoundProfile.QUIET);
+        sender.opened(0);
+        sender.sent(new ChatLink.Message(message.payload(), SoundProfile.QUIET, message.tuning(), id), 1000);
+        sender.receipt(receiver.newMessage(), ChatLink.SEEN, 1500);
+        assertNull(sender.next(8000));
+        assertFalse(sender.receiving(8000));
+        sender.carrier(390, 10500);
+        assertTrue(sender.receiving(11000));
+        assertNull(sender.next(11000));
+        assertFalse(sender.receiving(11700));
+        control(sender, ChatLink.SEEN, 11700);
+    }
+
+    @Test public void switchingProfilesCancelsQueuedBeaconAndRestoresUltrasound() {
+        sender.opened(0);
+        var hello = control(sender, ChatLink.HELLO, 16000);
+        sender.profile(SoundProfile.QUIET);
+        assertFalse(sender.stillNeeded(hello));
+        sender.profile(SoundProfile.ULTRA);
+        assertEquals(SoundProfile.ULTRA, sender.controlProfile());
+        assertTrue(sender.stillNeeded(hello));
+    }
+
     private final ChatLink sender = new ChatLink(10, "HONOR", new Random(42));
     private final ChatLink receiver = new ChatLink(20, "Samsung", new Random(42));
     private final long id = sender.newMessage();

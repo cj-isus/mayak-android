@@ -522,10 +522,19 @@ final class HardwareSession implements AutoCloseable {
 
     @android.annotation.SuppressLint("MissingPermission")
     static AudioRecord soundCapture(Context context) {
+        return soundCapture(context, ChatOptions.Mic.AUTO);
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private static AudioRecord soundCapture(Context context, ChatOptions.Mic choice) {
         int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
         AudioManager manager = context.getSystemService(AudioManager.class);
-        int source = "true".equals(manager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED)) ?
-                MediaRecorder.AudioSource.UNPROCESSED : MediaRecorder.AudioSource.VOICE_RECOGNITION;
+        boolean raw = "true".equals(manager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED));
+        int source = switch (choice) {
+            case MIC -> MediaRecorder.AudioSource.MIC;
+            case VOICE -> MediaRecorder.AudioSource.VOICE_RECOGNITION;
+            case AUTO, RAW -> raw ? MediaRecorder.AudioSource.UNPROCESSED : MediaRecorder.AudioSource.VOICE_RECOGNITION;
+        };
         AudioRecord recorder = new AudioRecord.Builder().setAudioSource(source)
                 .setAudioFormat(new AudioFormat.Builder().setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_IN_MONO)
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
@@ -534,6 +543,14 @@ final class HardwareSession implements AutoCloseable {
             if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC && recorder.setPreferredDevice(device)) break;
         }
         return recorder;
+    }
+
+    private static ChatOptions.Mic inputType(AudioRecord recorder) {
+        return switch (recorder.getAudioSource()) {
+            case MediaRecorder.AudioSource.UNPROCESSED -> ChatOptions.Mic.RAW;
+            case MediaRecorder.AudioSource.VOICE_RECOGNITION -> ChatOptions.Mic.VOICE;
+            default -> ChatOptions.Mic.MIC;
+        };
     }
 
     @android.annotation.SuppressLint("MissingPermission")
@@ -642,6 +659,7 @@ final class HardwareSession implements AutoCloseable {
                         post(() -> events.conversationSent(message.payload(), message.id()));
                     }
                 } catch (RuntimeException | LinkageError broken) {
+                    if (chatLink != null) chatLink.diagnostics.error(SystemClock.uptimeMillis());
                     String tip = message.profile() == SoundProfile.ULTRA
                             ? "Не удалось передать ультразвук. Проверьте встроенный динамик и громкость мультимедиа."
                             : "Не удалось воспроизвести сигнал. Можно повторить отправку.";
@@ -662,16 +680,48 @@ final class HardwareSession implements AutoCloseable {
         int handle = SoundModem.create(true);
         if (handle < 0) throw new IllegalStateException("Sound modem receiver");
         AudioRecord recorder = null;
+        ChatOptions.Mic requested = chatLink == null ? ChatOptions.Mic.AUTO : chatLink.options().mic();
         try {
-            recorder = soundCapture(context);
             synchronized (audioLock) {
                 if (!active()) return;
+                try {
+                    recorder = soundCapture(context, requested);
+                    recorder.startRecording();
+                    if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
+                        throw new IllegalStateException("Recorder did not start");
+                } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException failed) {
+                    if (requested == ChatOptions.Mic.MIC) throw failed;
+                    if (recorder != null) recorder.release();
+                    recorder = null;
+                    recorder = soundCapture(context, ChatOptions.Mic.MIC);
+                    recorder.startRecording();
+                    if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
+                        throw new IllegalStateException("Fallback recorder did not start");
+                }
                 capture = recorder;
-                recorder.startRecording();
+                if (chatLink != null) {
+                    ChatOptions.Mic source = inputType(recorder);
+                    chatLink.diagnostics.open(source, requested == ChatOptions.Mic.AUTO
+                            ? source == ChatOptions.Mic.MIC : requested != source, SystemClock.uptimeMillis());
+                }
             }
             post(() -> events.conversation(false, "Слушаю все профили"));
             short[] samples = new short[2048];
-            while (active() && pendingSound.get() == null) {
+            long waitStarted = -1;
+            while (active()) {
+                ChatLink.Message pending = pendingSound.get();
+                if (pending == null && chatLink != null && chatLink.options().mic() != requested
+                        && !chatLink.receiving(SystemClock.uptimeMillis())) break;
+                if (pending != null) {
+                    long clock = SystemClock.uptimeMillis();
+                    if (chatLink == null || pending.profile() != SoundProfile.QUIET
+                            || !chatLink.receiving(clock)) break;
+                    if (waitStarted < 0) {
+                        waitStarted = clock;
+                        post(() -> events.conversation(true, "Принимаю сигнал · затем отправлю"));
+                    }
+                    if (clock - waitStarted >= 22_000) break;
+                }
                 int count = recorder.read(samples, 0, samples.length, AudioRecord.READ_BLOCKING);
                 if (!active()) return;
                 if (count <= 0) throw new IllegalStateException("AudioRecord read failed");
@@ -679,8 +729,13 @@ final class HardwareSession implements AutoCloseable {
                 long now = SystemClock.uptimeMillis();
                 if (chatLink != null && now-lastSpectrum >= 55 && count>=ChatSpectrum.N) {
                     lastSpectrum = now;
-                    ChatSpectrum.Frame frame = analyzer.measure(samples,0,count);
+                    ChatSpectrum.Frame frame = analyzer.measure(samples,0,count,chatLink.options().carrierDb());
                     chatLink.carrier(frame.carrierBin(), now);
+                    boolean clipped = false;
+                    for (int i = 0; i < count; i++) {
+                        if (Math.abs((int)samples[i]) >= 32760) { clipped = true; break; }
+                    }
+                    chatLink.diagnostics.sample(frame, clipped, now);
                     post(() -> events.spectrum(frame));
                 }
                 if (packet != null) {
@@ -691,10 +746,12 @@ final class HardwareSession implements AutoCloseable {
                     post(() -> receiveConversationPacket(inbox, packet, capturedAt));
                 }
                 if (chatLink == null && now - lastUpdate > 125) meter(samples, 0, count, 0);
-                if (chatLink != null && (serviceAction = chatLink.next(now)) != null) break;
+                if (pendingSound.get() == null && chatLink != null
+                        && (serviceAction = chatLink.next(now)) != null) break;
             }
         } finally {
             synchronized (audioLock) {
+                if (chatLink != null && active()) chatLink.diagnostics.close();
                 capture = null;
                 if (recorder != null) recorder.release();
             }
@@ -705,6 +762,7 @@ final class HardwareSession implements AutoCloseable {
     private void receiveConversationPacket(Protocol.SoundInbox inbox, byte[] packet, long at) {
         if (ChatLink.isControl(packet)) {
             ChatLink.Control control = ChatLink.parse(packet);
+            if (chatLink != null && control == null) chatLink.diagnostics.invalid(at);
             if (chatLink != null && chatLink.heard(control, at)) {
                 if (control.stage() == ChatLink.CHECK) {
                     int stage = events.chatReceiptStage(control.reference());
@@ -721,9 +779,13 @@ final class HardwareSession implements AutoCloseable {
         boolean alreadyDelivered = inbox.wasDelivered(id, at);
         Protocol.Payload payload = inbox.accept(packet, at);
         if (payload != null) {
-            if (chatLink != null) chatLink.receipt(id, ChatLink.DELIVERED, at);
+            if (chatLink != null) {
+                chatLink.diagnostics.rx(at, payload.bytes.length);
+                chatLink.receipt(id, ChatLink.DELIVERED, at);
+            }
             events.chatReceived(payload, id);
         } else if (chatLink != null && alreadyDelivered) {
+            chatLink.diagnostics.duplicate(at);
             chatLink.duplicate(id, at);
         }
     }
@@ -735,7 +797,12 @@ final class HardwareSession implements AutoCloseable {
         String label;
         if (action instanceof ChatLink.Retry retry) {
             message = retry.message().forRetry();
-            label = "Досылаю сообщение · " + retry.attempt() + "/" + ChatLink.MAX_RETRIES;
+            label = "Досылаю сообщение · " + retry.attempt() + "/" + chatLink.options().retries();
+        } else if (action instanceof ChatLink.Control test && PairProbe.testFrame(test.stage())) {
+            control = test;
+            message = chatLink.probe.signal(control);
+            if (message == null) return;
+            label = test.stage() == PairProbe.PING ? "Тест · запрос" : "Тест · ответ";
         } else {
             control = (ChatLink.Control) action;
             label = switch (control.stage()) {
@@ -745,8 +812,9 @@ final class HardwareSession implements AutoCloseable {
                 case ChatLink.MISSING -> "Ответ о пропуске";
                 default -> "Подтверждение доставки";
             };
-            SoundTuning saved = SoundTuning.load(context, SoundProfile.ULTRA);
-            message = new ChatLink.Message(null, SoundProfile.ULTRA, saved, 0).withCopies(1);
+            SoundProfile profile = chatLink.controlProfile();
+            SoundTuning saved = SoundTuning.load(context, profile);
+            message = new ChatLink.Message(null, profile, saved, 0).withCopies(1);
         }
         boolean sent = false;
         String display = label;
@@ -755,6 +823,7 @@ final class HardwareSession implements AutoCloseable {
             sent = sendConversationOnce(message, control, action);
             if (sent && pendingSound.get() == null) Thread.sleep(message.tuning().turnaroundMs());
         } catch (RuntimeException | LinkageError unavailable) {
+            chatLink.diagnostics.error(SystemClock.uptimeMillis());
             // Leave an unavailable background transmission queued and reopen the microphone.
         } finally {
             chatLink.finished(action, sent, SystemClock.uptimeMillis());
@@ -772,14 +841,15 @@ final class HardwareSession implements AutoCloseable {
         if (handle < 0) throw new IllegalStateException("Sound modem transmitter");
         AudioTrack player = null;
         try {
-            player = soundPlayback(context, message.profile() == SoundProfile.ULTRA);
+            boolean builtIn = message.profile().fixedBand();
+            player = soundPlayback(context, builtIn);
             synchronized (audioLock) {
                 if (!canPlay(background)) return false;
                 playback = player;
                 player.play();
             }
             long written = 0;
-            int prefix = message.profile() == SoundProfile.ULTRA ? confirmSpeaker(player) : 0;
+            int prefix = builtIn ? confirmSpeaker(player) : 0;
             SoundTuning tuning = message.tuning();
             short[] gap = new short[tuning.gapSamples()];
             List<byte[]> frames = control != null ? Collections.singletonList(control.bytes()) : message.id()!=0
@@ -916,6 +986,10 @@ final class HardwareSession implements AutoCloseable {
 
     @Override public void close() {
         if (!closed.compareAndSet(false, true)) return;
+        if (chatLink != null) {
+            chatLink.probe.stop();
+            chatLink.diagnostics.close();
+        }
         main.removeCallbacksAndMessages(null);
         if (analysis != null) analysis.clearAnalyzer();
         if (provider != null && preview != null && analysis != null) provider.unbind(preview, analysis);

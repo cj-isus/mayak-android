@@ -3,6 +3,15 @@
     <item name="chat_message_input" type="id" />
     <item name="chat_send" type="id" />
     <item name="chat_spectrum" type="id" />
+    <item name="chat_profiles" type="id" />
+    <item name="chat_chart_toggle" type="id" />
+    <item name="chat_pair_shortcut" type="id" />
+    <item name="chat_draft_estimate" type="id" />
+    <item name="chat_draft_bytes" type="id" />
+    <item name="chat_pair_art" type="id" />
+    <item name="chat_delivery_details" type="id" />
+    <item name="sound_lab_sections" type="id" />
+    <item name="sound_bench_result" type="id" />
     <item name="chat_transfer_status" type="id" />
     <item name="chat_transfer_progress" type="id" />
     <item name="chat_attach" type="id" />

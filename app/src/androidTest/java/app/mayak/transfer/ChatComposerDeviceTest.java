@@ -13,6 +13,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Rect;
@@ -166,6 +167,72 @@ public final class ChatComposerDeviceTest {
         }
     }
 
+    // On two devices run this method with -e quiet_pair echo first, then
+    // -e quiet_pair origin. Only the origin knows the random suffix in advance.
+    @Test public void quietChatRoundTripThroughSpeakers() {
+        String role = InstrumentationRegistry.getArguments().getString("quiet_pair", "");
+        org.junit.Assume.assumeTrue(role.equals("origin") || role.equals("echo"));
+        boolean origin = role.equals("origin");
+        var target = INSTRUMENTATION.getTargetContext();
+        var prefs = target.getSharedPreferences("chat.identity", Context.MODE_PRIVATE);
+        boolean wasQuiet = prefs.getBoolean("quietChat", false);
+        var previous = ChatOptions.load(target, SoundProfile.QUIET);
+        var previousTuning = SoundTuning.load(target, SoundProfile.QUIET);
+        // The paired acceptance test requires read receipts and one compact copy.
+        // Keep the developer's chosen input, carrier guard and amplitude.
+        new ChatOptions(previous.retries(),previous.retrySeconds(),previous.carrierDb(),previous.guardMs(),
+                true,false,previous.mic(),false).save(target,SoundProfile.QUIET);
+        new SoundTuning(previousTuning.level(),previousTuning.gapMs(),1,previousTuning.turnaroundMs(),true)
+                .save(target,SoundProfile.QUIET);
+        try (ActivityScenario<MainActivity> scenario = openChat()) {
+            scenario.onActivity(a -> {
+                a.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                click(text(content(a), "Тихий"));
+                assertTrue(text(content(a), "Тихий").isSelected());
+            });
+            String[] token = { UUID.randomUUID().toString().substring(0, 8) };
+            if (!origin) {
+                await(scenario, a -> hasLabel(scroll(a), label -> {
+                    if (!label.matches("Тест[0-9a-f]{8}")) return false;
+                    token[0] = label.substring(4);
+                    return true;
+                }), "No quiet challenge on the receiving phone", 100000);
+                // Allow the read receipt to finish before sending the echo.
+                SystemClock.sleep(10500);
+            }
+            String outgoing = (origin ? "Тест" : "Эхо") + token[0];
+            String incoming = (origin ? "Эхо" : "Тест") + token[0];
+            scenario.onActivity(a -> input(a).setText(outgoing));
+            await(scenario, a -> required(a, R.id.chat_send).isEnabled(), "Chat is not ready");
+            long start = SystemClock.uptimeMillis();
+            scenario.onActivity(a -> click(required(a, R.id.chat_send)));
+            await(scenario, a -> text(scroll(a), incoming) != null, "Missing matching echo", 95000);
+            await(scenario, a -> {
+                TextView bubble = text(scroll(a), outgoing);
+                return bubble != null && hasTextContaining((View) bubble.getParent(), "Просмотрено");
+            }, "No read receipt for the exact outgoing message", 60000);
+            android.util.Log.i("MayakLiveQA", role + " verified in " + (SystemClock.uptimeMillis() - start) + " ms");
+            if (origin) SystemClock.sleep(11000);
+            scenario.onActivity(a -> {
+                assertEquals(1, countMessage(scroll(a), incoming));
+                assertEquals(1, countMessage(scroll(a), outgoing));
+            });
+        } finally {
+            prefs.edit().putBoolean("quietChat", wasQuiet).apply();
+            previous.save(target,SoundProfile.QUIET);
+            previousTuning.save(target,SoundProfile.QUIET);
+        }
+    }
+
+    private static int countMessage(View view, String value) {
+        if (view instanceof TextView row) return value.contentEquals(row.getText()) ? 1 : 0;
+        int count = 0;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) count += countMessage(group.getChildAt(i), value);
+        }
+        return count;
+    }
+
     private static boolean hasTextPrefix(View view, String prefix) {
         return hasLabel(view, s -> s.regionMatches(true, 0, prefix, 0, prefix.length()));
     }
@@ -233,12 +300,18 @@ public final class ChatComposerDeviceTest {
                 events.conversation(true, "Отправляю");
                 var progress = (android.widget.ProgressBar) required(activity, R.id.chat_transfer_progress);
                 assertTrue(progress.isIndeterminate());
+                var chart = required(activity, R.id.chat_spectrum);
+                assertTrue(chart.getContentDescription().toString().contains("18–24"));
+                click(text(content(activity), "Быстрый"));
+                assertTrue("Active track must keep the actual band", chart.getContentDescription().toString().contains("18–24"));
                 events.playbackPosition(new ChatPlayback.Position(1, 2, 1, 1, false, 12000, 48000));
                 assertFalse(progress.isIndeterminate());
                 assertEquals(250, progress.getProgress());
                 assertTrue(hasTextContaining(content(activity), "Пакет 1/2"));
                 events.conversation(false, "Слушаю");
                 assertFalse(progress.isShown());
+                assertTrue(chart.getContentDescription().toString().contains("Слышимые тоны"));
+                assertTrue(chart.getContentDescription().toString().contains("0–24"));
             });
         }
     }
@@ -338,7 +411,7 @@ public final class ChatComposerDeviceTest {
                     if (option == null) continue;
                     assertNotNull(text(root, "До возврата к приёму ≈ 18,6 с"));
                     option.performClick();
-                    assertTrue(((android.widget.CheckBox) option).isChecked());
+                    assertTrue(((android.widget.CompoundButton) option).isChecked());
                     assertNotNull(text(root, "До возврата к приёму ≈ 6,0 с"));
                     click(text(root, "Сохранить"));
                     return;
@@ -586,6 +659,160 @@ public final class ChatComposerDeviceTest {
             await(scenario, activity -> !scroll(activity).canScrollVertically(1)
                             && !isShown(activity, R.id.chat_latest),
                     "The jump action did not reach the bottom");
+        }
+    }
+
+    @Test public void forecastFollowsUtf8BudgetProfileAndReturnToShortMode() {
+        var target = INSTRUMENTATION.getTargetContext();
+        var old = SoundTuning.load(target, SoundProfile.QUIET);
+        var prefs = target.getSharedPreferences("chat.identity",Context.MODE_PRIVATE);
+        boolean wasQuiet = prefs.getBoolean("quietChat",false);
+        new SoundTuning(18,500,1,250,true).save(target,SoundProfile.QUIET);
+        try (var scenario = openChat()) {
+            scenario.onActivity(a -> {
+                click(text(content(a),"Тихий"));
+                var estimate = (TextView)required(a,R.id.chat_draft_estimate);
+                var count = (TextView)required(a,R.id.chat_draft_bytes);
+                assertFalse(estimate.isShown());
+                input(a).setText("Телефон!");
+                assertTrue(estimate.isShown());
+                assertTrue(estimate.getText().toString().contains("6,0"));
+                assertTrue(count.getText().toString().contains("15 / 256"));
+                input(a).append("я");
+                assertTrue(estimate.getText().toString().contains("18,6"));
+                click(text(content(a),"Быстрый"));
+                assertFalse(estimate.getText().toString().contains("18,6"));
+                click(text(content(a),"Тихий"));
+                assertTrue(estimate.getText().toString().contains("18,6"));
+                input(a).setText(new String(new char[129]).replace('\0','а'));
+                assertEquals("Сократите на 2 Б",estimate.getText().toString());
+                assertFalse(required(a,R.id.chat_send).isEnabled());
+                input(a).setText("Привет");
+                assertTrue(estimate.getText().toString().contains("6,0"));
+                input(a).setText("");
+                assertFalse(estimate.isShown());
+            });
+        } finally {
+            old.save(target,SoundProfile.QUIET);
+            prefs.edit().putBoolean("quietChat",wasQuiet).apply();
+        }
+    }
+
+    @Test public void monitorFoldsAndKeepsItsSettingWithoutChangingTheBand() {
+        var target = INSTRUMENTATION.getTargetContext();
+        var prefs = target.getSharedPreferences("chat.appearance",Context.MODE_PRIVATE);
+        boolean folded = prefs.getBoolean("foldSpectrum",false);
+        prefs.edit().putBoolean("foldSpectrum",false).apply();
+        try (var scenario = openChat()) {
+            int[] heights = {0};
+            await(scenario,a -> isShown(a,R.id.chat_chart_toggle),"No fold button");
+            scenario.onActivity(a -> {
+                heights[0] = required(a,R.id.chat_spectrum).getHeight();
+                click(required(a,R.id.chat_chart_toggle));
+            });
+            await(scenario,a -> required(a,R.id.chat_spectrum).getHeight() < heights[0], "No extra room in chat");
+            assertTrue(prefs.getBoolean("foldSpectrum",false));
+            scenario.recreate();
+            scenario.onActivity(a -> {
+                var toggle = required(a,R.id.chat_chart_toggle);
+                assertEquals("Развернуть спектр",toggle.getContentDescription().toString());
+                click(toggle);
+            });
+            await(scenario,a -> required(a,R.id.chat_spectrum).getHeight() == heights[0],"Did not restore spectrum");
+        } finally { prefs.edit().putBoolean("foldSpectrum",folded).apply(); }
+    }
+
+    @Test public void outgoingStatusExplanationTracksVerifiedReceiptsOnly() {
+        try (var scenario = openChat()) {
+            scenario.onActivity(a -> {
+                int self = a.getSharedPreferences("chat.identity",0).getInt("station",0);
+                long id = ((long)self << 32) | 63;
+                var events = a.sessionEvents(0);
+                events.conversationSent(message("Статус"),id);
+                var bubble = (View)text(scroll(a),"Статус").getParent();
+                var details = (TextView)bubble.findViewById(R.id.chat_delivery_details);
+                assertNotNull(details);
+                assertFalse(details.isShown());
+                click(bubble);
+                assertTrue(details.isShown());
+                assertTrue(details.getText().toString().contains("пока не пришло"));
+                events.peerFrame(new ChatLink.Control(ChatLink.SEEN,self^8,id+1,"Телефон"));
+                assertTrue(details.getText().toString().contains("пока не пришло"));
+                events.peerFrame(new ChatLink.Control(ChatLink.DELIVERED,self^8,id,"Телефон"));
+                assertTrue(details.getText().toString().contains("принял сообщение"));
+                events.peerFrame(new ChatLink.Control(ChatLink.SEEN,self^8,id,"Телефон"));
+                assertTrue(hasTextContaining(bubble,"Просмотрено"));
+                click(bubble);
+                assertFalse(details.isShown());
+            });
+        }
+    }
+
+    @Test public void reconnectAfterMicrophoneErrorPreservesDraftAndHistory() {
+        try (var scenario = openChat()) {
+            scenario.onActivity(a -> input(a).setText("Черновик"));
+            await(scenario,a -> required(a,R.id.chat_send).isEnabled(),"No microphone",10000);
+            scenario.onActivity(a -> a.sessionEvents(0).error("Микрофон занят"));
+            await(scenario,a -> !isShown(a,R.id.chat_spectrum) && isShown(a,R.id.chat_pair_shortcut),
+                    "Inactive chart obscures recovery");
+            scenario.onActivity(a -> {
+                var button = (TextView)required(a,R.id.chat_pair_shortcut);
+                assertEquals("Повторить подключение",button.getText().toString());
+                assertFalse(required(a,R.id.chat_send).isEnabled());
+                click(button);
+            });
+            await(scenario,a -> required(a,R.id.chat_send).isEnabled() && isShown(a,R.id.chat_spectrum),
+                    "Retry did not reconnect",10000);
+            scenario.onActivity(a -> {
+                assertEquals("Черновик",input(a).getText().toString());
+                var events = a.sessionEvents(0);
+                events.received(message("До встречи"),0);
+                events.error("Микрофон занят");
+                var retry = text(content(a),"Повторить подключение");
+                assertTrue(retry.isShown());
+                click(retry);
+            });
+            await(scenario,a -> required(a,R.id.chat_send).isEnabled(),"No microphone with history",10000);
+            scenario.onActivity(a -> {
+                assertEquals("Черновик",input(a).getText().toString());
+                assertNotNull(text(scroll(a),"До встречи"));
+            });
+        }
+    }
+
+    @Test public void deliveryHintsFollowOneBubbleAndPreserveDraft() throws Exception {
+        // The conversation is a UI fixture. No audio or actual receipts are required.
+        try (var scenario = openChat()) {
+            scenario.onActivity(a -> {
+                var events = a.sessionEvents(0);
+                int self = a.getSharedPreferences("chat.identity",0).getInt("station",0);
+                long first = ((long)self << 32) | 71, second = first + 1;
+                events.received(message("Встретимся у входа?"),0);
+                events.conversationSent(message("> Встретимся у входа?\nДа, у главного"),first);
+                events.peerFrame(new ChatLink.Control(ChatLink.SEEN,self ^ 8,first,"Саша"));
+                events.received(message("Хорошо, уже иду"),0);
+                events.conversationSent(message("Я на месте"),second);
+                events.conversation(false, "Слушаю все профили");
+                events.peerFrame(new ChatLink.Control(ChatLink.DELIVERED,self ^ 8,second,"Саша"));
+                input(a).setText("Жду");
+                var one = (View)text(scroll(a),"Да, у главного").getParent();
+                var two = (View)text(scroll(a),"Я на месте").getParent();
+                click(one);
+                var firstDetails = (TextView)one.findViewById(R.id.chat_delivery_details);
+                assertTrue(firstDetails.isShown());
+                assertTrue(firstDetails.getText().toString().contains("на экране"));
+                assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(
+                        firstDetails.getCurrentTextColor(), 0xff252134) >= 4.5);
+                click(two);
+                assertFalse(firstDetails.isShown());
+                assertTrue(two.findViewById(R.id.chat_delivery_details).isShown());
+                assertEquals("Жду",input(a).getText().toString());
+            });
+            if (InstrumentationRegistry.getArguments().containsKey("capture_monitor")) {
+                INSTRUMENTATION.waitForIdleSync();
+                SystemClock.sleep(480);
+                saveScreen("receipts-ui");
+            }
         }
     }
 

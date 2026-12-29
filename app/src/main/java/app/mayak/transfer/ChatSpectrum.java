@@ -20,6 +20,10 @@ final class ChatSpectrum {
         }
     }
     Frame measure(short[] pcm, int offset, int count) {
+        return measure(pcm, offset, count, -83);
+    }
+
+    Frame measure(short[] pcm, int offset, int count, int carrierDb) {
         int n=Math.min(count,N), start=offset+count-n;
         for (int i=0; i<N; i++) {
             re[reverse[i]]=i<n ? pcm[start+i]*window[i]/32768.0 : 0;
@@ -41,9 +45,9 @@ final class ChatSpectrum {
         int wide=peak(db,1,HALF), upper=peak(db,384,HALF);
         // Each modem tone occupies a narrow bin. A wide microphone noise hump can be
         // the loudest feature on the display while a quieter packet sits in another band.
-        int carrier = narrowCarrier(db, 472, 488, -83);
-        if (carrier < 0) carrier = narrowCarrier(db, 440, 456, -83);
-        if (carrier < 0) carrier = narrowCarrier(db, 384, 400, -83);
+        int carrier = narrowCarrier(db, 472, 488, carrierDb);
+        if (carrier < 0) carrier = narrowCarrier(db, 440, 456, carrierDb);
+        if (carrier < 0) carrier = narrowCarrier(db, 384, 400, carrierDb);
         if (carrier < 0 && wide >= 40 && wide <= 136 && db[wide] > -50
                 && prominence(db, wide) >= 7) carrier = wide;
         return new Frame(db, wide, upper, carrier);

@@ -40,4 +40,12 @@ enum SoundProfile {
     }
 
     boolean fixedBand() { return this == QUIET || this == ULTRA; }
+
+    String bandLabel(boolean highBand) {
+        return switch (this) {
+            case ULTRA -> highBand ? "22,13–22,83 кГц" : "20,63–21,33 кГц";
+            case QUIET -> "18,00–18,70 кГц";
+            default -> "Слышимый диапазон";
+        };
+    }
 }

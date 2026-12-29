@@ -76,7 +76,7 @@ public final class MainActivity extends ComponentActivity {
     private FrameLayout badgeSlot;
     private Channel mode = Channel.QR;
     private SoundProfile soundProfile = SoundProfile.ULTRA;
-    private AlertDialog tuningDialog;
+    private android.app.Dialog tuningDialog;
     private Protocol.Kind kind = Protocol.Kind.FILE;
     private Protocol.Payload file, outgoing, incoming;
     private String text = "", code = "";
@@ -397,7 +397,7 @@ public final class MainActivity extends ComponentActivity {
             return insets;
         });
         LinearLayout header = ui.row();
-        ui.inset(header, 18, 6);
+        ui.inset(header, target == Page.CHAT ? 12 : 18, 6);
         if (target == Page.HOME) {
             ImageView logo = new ImageView(this);
             logo.setImageResource(R.drawable.beacon_mark);
@@ -413,6 +413,8 @@ public final class MainActivity extends ComponentActivity {
             header.addView(arrow, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
         }
         TextView titleView = ui.text(title, 19, INK, true);
+        if (target == Page.CHAT && getResources().getConfiguration().screenWidthDp < 355)
+            titleView.setTextSize(17);
         ViewCompat.setAccessibilityHeading(titleView, true);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -2, 1);
         if (header.getChildCount() > 0) titleParams.leftMargin = ui.dp(11);
@@ -423,6 +425,8 @@ public final class MainActivity extends ComponentActivity {
             ui.add(titles, subtitle, 2);
             header.addView(titles, titleParams);
         }
+        if (target == Page.CHAT) header.addView(tuneButton(true, () -> chatSettings(false)),
+                new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
         badgeSlot = badge == null ? null : new FrameLayout(this);
         if (badgeSlot != null) {
             updateBadge(badge);
@@ -547,7 +551,7 @@ public final class MainActivity extends ComponentActivity {
         identity.setGravity(Gravity.CENTER_VERTICAL);
         identity.addView(insetIcon(SignalArtwork.Mark.SOUND, GOLD, 0xff382e25, 20),
                 new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)));
-        TextView version = ui.label("Маяк 2.0", MINT);
+        TextView version = ui.label("Маяк 2.1", MINT);
         version.setLetterSpacing(0);
         ui.inset(version, 10, 5);
         version.setBackground(ui.card(0xff1a3736,0xff31534c,14));
@@ -1092,7 +1096,9 @@ public final class MainActivity extends ComponentActivity {
         render.run();
     }
 
-    private View soundProfiles() { return soundProfiles(false); }
+    private static final SoundProfile[] SOUND_CHOICES = {
+            SoundProfile.ULTRA, SoundProfile.QUIET, SoundProfile.FAST, SoundProfile.ROBUST
+    };
 
     private String soundHint(SoundProfile profile) {
         if (profile != SoundProfile.ULTRA) return profile.hint;
@@ -1100,92 +1106,112 @@ public final class MainActivity extends ComponentActivity {
                 : "20,63–21,33 кГц · основная полоса";
     }
 
-    private View soundProfiles(boolean compact) {
-        LinearLayout panel = compact ? ui.col() : ui.tile(AUDIO_PANEL, 0xff514764, 16);
-        if (compact) panel.setBackground(ui.card(PANEL, 0, 14));
-        LinearLayout choices = ui.row();
-        LinearLayout secondRow = compact ? null : ui.row();
-        SoundProfile[] profiles = {SoundProfile.ULTRA, SoundProfile.QUIET, SoundProfile.FAST, SoundProfile.ROBUST};
-        TextView[] buttons = new TextView[profiles.length];
+    private View tuneButton(boolean inChat, Runnable action) {
+        FrameLayout tune = new FrameLayout(this);
+        tune.addView(new SignalArtwork.Icon(this, SignalArtwork.Mark.TUNE, Channel.SOUND.color, 21),
+                new FrameLayout.LayoutParams(-1, -1));
+        tune.setTooltipText("Настройки звука");
+        tune.setBackground(ui.ripple(ui.card(inChat ? 0xff29263a : Color.TRANSPARENT,
+                inChat ? 0xff49405e : 0, 15), 15));
+        ui.action(tune, "Настройки звука", action);
+        tune.setSoundEffectsEnabled(false);
+        return tune;
+    }
+
+    // One-way transfer keeps its own controls. Chat has a four-way switch and a persistent header shortcut.
+    private View soundProfiles() {
+        LinearLayout panel = ui.tile(AUDIO_PANEL, 0xff514764, 16);
+        LinearLayout first = ui.row(), second = ui.row(), top = ui.row();
+        TextView[] buttons = new TextView[SOUND_CHOICES.length];
         TextView hint = ui.text("", 13, INK, false);
         Runnable update = () -> {
-            for (int i = 0; i < profiles.length; i++) {
-                boolean selected = profiles[i] == soundProfile;
+            for (int i = 0; i < buttons.length; i++) {
+                boolean selected = SOUND_CHOICES[i] == soundProfile;
                 buttons[i].setSelected(selected);
-                buttons[i].setTextColor(selected ? DARK : compact ? MUTED : INK);
-                int fill = selected ? Channel.SOUND.color : PANEL;
-                buttons[i].setBackground(ui.ripple(ui.card(fill, compact ? 0 : LINE, 10), 10));
-                String profileHint = soundHint(profiles[i]);
-                buttons[i].setTooltipText(profileHint);
-                buttons[i].setContentDescription(profiles[i].label + ". " + profileHint);
+                buttons[i].setTextColor(selected ? DARK : INK);
+                buttons[i].setBackground(ui.ripple(ui.card(selected ? Channel.SOUND.color : PANEL, LINE, 10), 10));
+                String value = soundHint(SOUND_CHOICES[i]);
+                buttons[i].setTooltipText(value);
+                buttons[i].setContentDescription(SOUND_CHOICES[i].label + ". " + value);
             }
-            if (!compact) hint.setText(soundHint(soundProfile));
+            hint.setText(soundHint(soundProfile));
         };
-        for (int i = 0; i < profiles.length; i++) {
-            SoundProfile profile = profiles[i];
+        for (int i = 0; i < buttons.length; i++) {
+            SoundProfile profile = SOUND_CHOICES[i];
             TextView button = ui.button(profile.label, INK, PANEL, () -> {
                 soundProfile = profile;
-                if (compact && chat != null) chat.spectrum.profile(profile);
                 update.run();
             });
-            button.setTextSize(compact ? 13 : 14);
+            button.setTextSize(14);
             button.setMinHeight(ui.dp(48));
-            button.setSingleLine(compact);
-            ui.inset(button, compact ? 7 : 6, 8);
-            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(compact ? -2 : 0, -2, 1);
-            if (compact ? i > 0 : i % 2 == 1) position.leftMargin = ui.dp(4);
-            (compact || i < 2 ? choices : secondRow).addView(button, position);
+            ui.inset(button, 6, 8);
+            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i % 2 == 1) position.leftMargin = ui.dp(4);
+            (i < 2 ? first : second).addView(button, position);
             buttons[i] = button;
         }
-        FrameLayout tune = new FrameLayout(this);
-        tune.addView(new SignalArtwork.Icon(this, SignalArtwork.Mark.TUNE, Channel.SOUND.color, 20),
-                new FrameLayout.LayoutParams(-1, -1));
-        tune.setContentDescription("Настройки звука");
-        tune.setTooltipText("Настройки звука");
-        tune.setFocusable(true);
-        tune.setBackground(ui.ripple(ui.card(Color.TRANSPARENT, 0, 12), 12));
-        tune.setOnClickListener(v -> {
-            Protocol.Payload sample = compact ? chatAttachment : outgoing;
-            if (compact && sample == null && !chatDraft.trim().isEmpty()) {
-                byte[] bytes = chatMessage().getBytes(StandardCharsets.UTF_8);
-                if (bytes.length <= Protocol.MAX_SOUND) sample = new Protocol.Payload(Protocol.Kind.TEXT, "Сообщение", bytes);
-            }
-            tuningDialog = new SoundTuningDialog(ui, soundProfile, compact, sample).show();
-            tuningDialog.setOnDismissListener(d -> {
+        top.addView(ui.text("Профиль звука", 16, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(tuneButton(false, () -> {
+            if (tuningDialog != null) return;
+            tuningDialog = new SoundTuningDialog(ui, soundProfile, null, outgoing).show(() -> {
                 tuningDialog = null;
                 update.run();
             });
-        });
-        LinearLayout top = ui.row();
-        if (compact) {
-            HorizontalScrollView strip = new HorizontalScrollView(this);
-            strip.setHorizontalScrollBarEnabled(false);
-            strip.setFillViewport(true);
-            strip.addView(choices, new FrameLayout.LayoutParams(-2, -2));
-            top.addView(strip, new LinearLayout.LayoutParams(0, -2, 1));
-            strip.post(() -> {
-                for (TextView button : buttons) {
-                    if (button.isSelected()) {
-                        strip.scrollTo(Math.max(0, button.getRight() - strip.getWidth()), 0);
-                        break;
-                    }
-                }
-            });
-        } else {
-            top.addView(ui.text("Профиль звука", 16, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
-        }
-        top.addView(tune, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
+        }), new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
         ui.add(panel, top, 0);
-        if (!compact) {
-            ui.add(panel, choices, 2);
-            ui.add(panel, secondRow, 4);
-            ui.add(panel, hint, 9);
-        }
+        ui.add(panel, first, 2);
+        ui.add(panel, second, 4);
+        ui.add(panel, hint, 9);
         update.run();
         return panel;
     }
 
+    private SoundWidgets.Choices chatProfiles() {
+        String[] names = new String[SOUND_CHOICES.length];
+        int current = 0;
+        for (int i = 0; i < names.length; i++) {
+            names[i] = SOUND_CHOICES[i].label;
+            if (soundProfile == SOUND_CHOICES[i]) current = i;
+        }
+        var picker = new SoundWidgets(ui).new Choices(names, 4, current, 24, i -> {
+            soundProfile = SOUND_CHOICES[i];
+            chatLink.configure(soundProfile, ChatOptions.load(this, soundProfile));
+            getSharedPreferences("chat.identity", MODE_PRIVATE).edit()
+                    .putBoolean("quietChat", soundProfile == SoundProfile.QUIET).apply();
+            displayChatProfile();
+        });
+        picker.layout.setId(R.id.chat_profiles);
+        return picker;
+    }
+
+    private void displayChatProfile() {
+        if (page != Page.CHAT || chat == null) return;
+        for (int i = 0; i < SOUND_CHOICES.length; i++) {
+            String hint = soundHint(SOUND_CHOICES[i]);
+            chat.profiles.buttons[i].setTooltipText(hint);
+            chat.profiles.buttons[i].setContentDescription(SOUND_CHOICES[i].label + ". " + hint);
+        }
+        chat.profile(soundProfile, SoundTuning.load(this, soundProfile));
+        refreshChatSend();
+    }
+
+    private void chatSettings(boolean testPair) {
+        if (page != Page.CHAT || chat == null || tuningDialog != null) return;
+        Protocol.Payload sample = chatAttachment;
+        if (sample == null && !chatDraft.trim().isEmpty()) {
+            byte[] bytes = chatMessage().getBytes(StandardCharsets.UTF_8);
+            if (bytes.length <= Protocol.MAX_SOUND) sample = new Protocol.Payload(Protocol.Kind.TEXT, "", bytes);
+        }
+        tuningDialog = new SoundTuningDialog(ui, soundProfile, chatLink, sample).show(() -> {
+            tuningDialog = null;
+            displayChatProfile();
+        }, testPair);
+    }
+
     private void openSoundChat() {
+        if (getSharedPreferences("chat.identity", MODE_PRIVATE).getBoolean("quietChat", false)) {
+            soundProfile = SoundProfile.QUIET;
+        }
         soundChat();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startChat();
         else permitChat.launch(Manifest.permission.RECORD_AUDIO);
@@ -1196,7 +1222,8 @@ public final class MainActivity extends ComponentActivity {
         mode = Channel.SOUND;
         LinearLayout microphone = ui.row();
         screen(Page.CHAT, "Звуковой чат", null, microphone);
-        chat = new ChatView(ui, root, body, microphone, soundProfiles(true), this::retryChatPermission, chatDraft, value -> {
+        chat = new ChatView(ui, root, body, microphone, chatProfiles(), () -> chatSettings(true),
+                this::retryChatPermission, chatDraft, value -> {
             chatDraft = value;
             refreshChatSend();
         }, this::chooseChatAttachment, () -> {
@@ -1204,7 +1231,7 @@ public final class MainActivity extends ComponentActivity {
             else chatQuote = "";
             refreshChatAccessory(false);
         }, this::sendChat, this::chatSeen);
-        chat.spectrum.profile(soundProfile);
+        displayChatProfile();
         for (ChatEntry entry : chatLog) addChatLine(entry, false, false);
         chat.goToEnd(false);
         refreshChatAccessory(false);
@@ -1247,7 +1274,7 @@ public final class MainActivity extends ComponentActivity {
         if (chat == null) return;
         int count = chatAttachment != null ? chatAttachment.bytes.length :
                 chatMessage().getBytes(StandardCharsets.UTF_8).length;
-        chat.updateDraft(count, canSendChat(count), chatLoadingAttachment);
+        chat.updateDraft(count, canSendChat(count), chatLoadingAttachment, chatAttachment);
     }
 
     private void startChat() {
@@ -1256,9 +1283,9 @@ public final class MainActivity extends ComponentActivity {
             chatUnavailable("Для общения разрешите доступ к микрофону.");
             return;
         }
-        chat.retry.setVisibility(View.GONE);
         chat.connection("Подключаем микрофон…", false, false);
         startSession();
+        chatLink.configure(soundProfile, ChatOptions.load(this, soundProfile));
         session.startSoundConversation(chatInbox,chatLink);
         long cutoff = System.currentTimeMillis() - ChatLink.EXPIRY;
         for (ChatEntry entry : chatLog) {
@@ -1273,8 +1300,8 @@ public final class MainActivity extends ComponentActivity {
         endSession();
         chatListening = false;
         chatSending = null;
-        chat.connection(message, false, false);
-        chat.retry.setVisibility(View.VISIBLE);
+        boolean permission = checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED;
+        chat.unavailable(message, permission, permission && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO));
         refreshChatSend();
     }
 
@@ -1307,7 +1334,7 @@ public final class MainActivity extends ComponentActivity {
         Protocol.Payload payload = entry.payload();
         Runnable save = payload.kind == Protocol.Kind.FILE ? () -> saveChatAttachment(payload) : null;
         chat.append(payload,entry.received(),entry.id(),entry.received() && entry.receipt()<ChatLink.SEEN,
-                chatMeta(entry),animate,trim,() -> copyChat(payload.preview()),
+                chatMeta(entry),entry.receipt(),animate,trim,() -> copyChat(payload.preview()),
                 payload.kind == Protocol.Kind.TEXT ? this::replyToChat : null, save);
     }
 
@@ -1342,7 +1369,7 @@ public final class MainActivity extends ComponentActivity {
                     && ChatLink.author(entry.id())==chatLink.self && frame.stage()>entry.receipt()) {
                 entry=entry.withReceipt(frame.stage());
                 chatLog.set(i,entry);
-                chat.metadata(entry.id(),chatMeta(entry));
+                chat.receipt(entry.id(),chatMeta(entry),entry.receipt());
             } else if(entry.received() && ChatLink.author(entry.id())==frame.sender()) {
                 chat.metadata(entry.id(),chatMeta(entry));
             }
@@ -2338,6 +2365,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override protected void onStop() {
         super.onStop();
+        if (tuningDialog != null) tuningDialog.dismiss();
         if (page == Page.CHAT) {
             endSession();
             chatListening = false;
