@@ -22,7 +22,7 @@ jobs:
       - name: Assemble site from verified release
         run: |
           curl --fail --silent --show-error --location --retry 3 --proto '=https' \
-            https://github.com/cj-isus/mayak-android/releases/download/v2.0.0/Mayak-2.0.0-rustore.apk \
+            https://github.com/cj-isus/mayak-android/releases/download/v2.1.0/Mayak-2.1.0-rustore.apk \
             -o "$RUNNER_TEMP/mayak.apk"
           python3 publish.py "$RUNNER_TEMP/mayak.apk" _site
       - name: Prepare lightweight inline video and retain the original download

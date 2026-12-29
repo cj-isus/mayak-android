@@ -7,7 +7,7 @@ import sys
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parent
-RELEASE_SHA = "415cbe2ebc21ae75a8857ed4788a884f6dce3e25dc1ce044e8d26559a985e128"
+RELEASE_SHA = "d4e58449544a0e0dfad61d86d1cd46cb5cb1780b48c35f114dc2d0432f457b12"
 FILM_SHA = "69e6f33eb252af2a62b621c2bbb9996ab9784ba490cbd9a432cfe95ef4344526"
 GUEST_SHA = "bbc6e49fac0ca31de081dc3f3457c5a5e8143690003d21ac4843478b783cc340"
 
@@ -57,8 +57,10 @@ def publish(apk, output):
     app = output / "app"
     shutil.copytree(ROOT / "app", app)
     install_chat(app, guest)
-    (app / "mayak-2.apk").write_bytes(binary)
-    write_text(app / "mayak-2.apk.sha256", f"{RELEASE_SHA}  mayak-2.apk\n")
+    # Retain old direct links, with an independent checksum for each filename.
+    for name in ("Mayak-2.1.0-rustore.apk", "mayak-2.apk"):
+        (app / name).write_bytes(binary)
+        write_text(app / (name + ".sha256"), f"{RELEASE_SHA}  {name}\n")
     landing = app / "index.html"
     html = replace_once(landing.read_text("utf-8"), "__SUM__", RELEASE_SHA)
     size = f"{len(binary) / 1_000_000:.1f}".replace(".", ",")

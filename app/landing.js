@@ -14,6 +14,11 @@ const large = viewer.querySelector('#large')
 const progress = document.querySelector('.position span')
 const arrows = document.querySelectorAll('[data-scroll]')
 const fineMotion = matchMedia('(prefers-reduced-motion: no-preference)')
+const phone = document.querySelector('.handset')
+const zoom = phone.querySelector('.zoom-sound')
+const stages = Array.from(document.querySelectorAll('.sequence input'))
+const stageImages = Array.from(phone.querySelectorAll('img'))
+let group = shots
 let selected = 0
 
 for (const modal of [movie, viewer]) {
@@ -63,20 +68,27 @@ else window.addEventListener('resize', updateRail)
 updateRail()
 
 function slide(index) {
-  selected = (index + shots.length) % shots.length
-  const shot = shots[selected]
-  const image = shot.querySelector('img')
+  selected = (index + group.length) % group.length
+  const card = group[selected]
+  const demo = group === stageImages
+  const image = demo ? card : card.querySelector('img')
+  if (demo) stages[selected].checked = true
   large.alt = image.alt
   large.src = image.src
-  viewer.querySelector('#view-title').textContent = shot.querySelector('.caption').textContent.trim()
-  viewer.querySelector('#source').textContent = shot.dataset.source
-  viewer.querySelector('#counter').textContent = (selected + 1) + ' / ' + shots.length
+  viewer.querySelector('#view-title').textContent = demo
+    ? stages[selected].labels[0].textContent : card.querySelector('.caption').textContent.trim()
+  viewer.querySelector('#source').textContent = demo ? 'Звуковой чат · 2.1' : card.dataset.source
+  viewer.querySelector('#counter').textContent = (selected + 1) + ' / ' + group.length
 }
-shots.forEach((shot,index) => shot.addEventListener('click', () => {
+function openImages(images, index) {
+  group = images
   slide(index)
   if (viewer.showModal) viewer.showModal()
   else window.location.assign(large.src)
-}))
+}
+zoom.hidden = false
+zoom.addEventListener('click', () => openImages(stageImages, stages.findIndex(input => input.checked)))
+shots.forEach((shot,index) => shot.addEventListener('click', () => openImages(shots,index)))
 viewer.querySelectorAll('[data-step]').forEach(b =>
   b.addEventListener('click', () => slide(selected + Number(b.dataset.step))))
 viewer.addEventListener('keydown', e => {
@@ -97,6 +109,10 @@ large.addEventListener('pointerup', e => {
   start = null
 })
 viewer.addEventListener('close', () => {
+  if (group === stageImages) {
+    zoom.focus({preventScroll:true})
+    return
+  }
   shots[selected].focus({preventScroll:true})
   const box = shots[selected].getBoundingClientRect()
   const viewport = rail.getBoundingClientRect()

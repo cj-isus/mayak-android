@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#030c14">
   <meta name="description" content="Маяк — мессенджер для Android. Обменивайтесь зашифрованными сообщениями с теми, кто рядом, через ультразвук или QR.">
   <meta name="referrer" content="no-referrer">
-  <meta property="og:title" content="Маяк 2.0 — сообщения без сети">
+  <meta property="og:title" content="Маяк 2.1 — сообщения без сети">
   <meta property="og:description" content="Отправляйте сообщения тем, кто рядом, через ультразвук или QR.">
   <meta property="og:locale" content="ru_RU">
   <meta property="og:type" content="website">
@@ -14,10 +14,10 @@
   <meta property="og:url" content="https://cj-isus.github.io/mayak-android/app/">
   <meta property="og:image" content="https://cj-isus.github.io/mayak-android/app/assets/night.webp">
   <meta property="og:image:alt" content="Луч маяка над ночным морем">
-  <title>Маяк 2.0 — сообщения без сети</title>
+  <title>Маяк 2.1 — сообщения без сети</title>
   <link rel="icon" type="image/svg+xml" href="chat/mark.svg">
-  <link rel="stylesheet" href="style.css?v=c399a05011">
-  <script defer src="landing.js"></script>
+  <link rel="stylesheet" href="style.css?v=54df93abfc">
+  <script defer src="landing.js?v=24dcf05ef2"></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -58,9 +58,10 @@
       </div>
     </div>
     <div class="wrap navigation">
-      <a class="logo" href="#top" aria-label="Маяк 2.0"><svg aria-hidden="true"><use href="#brand"/></svg>Маяк <span>2.0</span></a>
+      <a class="logo" href="#top" aria-label="Маяк 2.1"><svg aria-hidden="true"><use href="#brand"/></svg>Маяк <span>2.1</span></a>
       <nav aria-label="Разделы сайта">
-        <a href="#screens">Интерфейс</a>
+        <a href="#sound">Что нового</a>
+        <a href="#screens">Экраны</a>
         <a href="#how">Как работает</a>
         <a href="#faq">Вопросы</a>
       </nav>
@@ -69,16 +70,49 @@
     <div class="wrap intro" id="content">
       <div class="eyebrow"><span class="pulse"></span>Мессенджер для Android</div>
       <h1>Сообщения<br><span>без сети</span></h1>
-      <p>Пишите тем, кто рядом, даже без интернета и&nbsp;Bluetooth. Маяк передаёт зашифрованные сообщения через ультразвук.</p>
+      <p>Пишите тем, кто рядом, без интернета и&nbsp;Bluetooth. В&nbsp;личных чатах Маяк шифрует сообщения и&nbsp;передаёт их звуком или через QR.</p>
       <div class="actions">
-        <a class="pill primary" href="mayak-2.apk" download="mayak-2.apk"><svg aria-hidden="true"><use href="#down"/></svg>Скачать APK</a>
+        <a class="pill primary" href="Mayak-2.1.0-rustore.apk" download="Mayak-2.1.0-rustore.apk"><svg aria-hidden="true"><use href="#down"/></svg>Скачать APK</a>
         <a class="pill watch" href="film.mp4" data-play aria-haspopup="dialog"><svg aria-hidden="true"><use href="#play"/></svg>Смотреть видео <small>0:10</small></a>
       </div>
-      <p class="meta"><svg aria-hidden="true"><use href="#android"/></svg>Android 8.0+ <i></i> __SIZE__ МБ <i></i> Версия 2.0.0</p>
+      <p class="meta"><svg aria-hidden="true"><use href="#android"/></svg>Android 8.0+ <i></i> __SIZE__ МБ <i></i> Версия 2.1.0</p>
     </div>
   </header>
 
   <main>
+    <section class="wrap release" id="sound" aria-labelledby="release-title">
+      <div class="release-layout">
+        <header class="release-title">
+          <p><svg aria-hidden="true"><use href="#brand"/></svg> Новое в 2.1 <span>·</span> Звуковой чат</p>
+          <h2 id="release-title"><span>«19:30?»</span> в эфире</h2>
+          <p>Посмотрите, как телефон передаёт сообщение звуком. Выберите этап и&nbsp;нажмите на&nbsp;экран, чтобы рассмотреть детали.</p>
+        </header>
+        <div class="sequence" role="group" aria-label="Этапы отправки">
+          <input class="visually-hidden" type="radio" name="step" id="step-plan">
+          <label for="step-plan">Набор</label>
+          <input class="visually-hidden" type="radio" name="step" id="step-progress" checked>
+          <label for="step-progress">Передача</label>
+          <input class="visually-hidden" type="radio" name="step" id="step-played">
+          <label for="step-played">Статус</label>
+          <div class="step-copy" aria-live="polite" aria-atomic="true">
+            <div class="at-plan"><h3>6 байт · около 12 секунд</h3>
+              <p>Пока вы пишете, Маяк оценивает время отправки. В&nbsp;этом примере телефон передаст две копии и&nbsp;снова включит микрофон.</p></div>
+            <div class="at-progress"><h3>Передано 35% · ещё 8 секунд</h3>
+              <p>График показывает частоту сигнала. Над полем ввода видно, какую копию передаёт динамик и&nbsp;сколько времени осталось.</p></div>
+            <div class="at-played"><h3>Телефон закончил передачу</h3>
+              <p>Сначала появится «Воспроизведено». Когда второй телефон подтвердит получение, статус сменится на&nbsp;«Доставлено».</p></div>
+          </div>
+          <div class="handset">
+            <button type="button" class="zoom-sound" aria-haspopup="dialog" aria-label="Увеличить экран чата" hidden><svg aria-hidden="true"><use href="#expand"/></svg></button>
+            <img class="at-plan" src="assets/sound-plan.webp" width="810" height="1770" alt="Введён текст «19:30?». Прогноз передачи составляет 12,3 секунды" loading="lazy" decoding="async">
+            <img class="at-progress" src="assets/sound-progress.webp" width="810" height="1770" alt="Идёт первая из двух копий. Частота 20,95 кГц, передано 35 процентов" loading="lazy" decoding="async">
+            <img class="at-played" src="assets/sound-played.webp" width="810" height="1770" alt="У сообщения «19:30?» появилась отметка «Воспроизведено»" loading="lazy" decoding="async">
+          </div>
+        </div>
+        <a class="sound-help" href="https://github.com/cj-isus/mayak-android/blob/main/docs/SOUND_LAB.md">Как настроить звук и проверить связь <svg aria-hidden="true"><use href="#up"/></svg></a>
+      </div>
+    </section>
+
     <section class="wrap screens" id="screens" aria-labelledby="gallery-title">
       <div id="chats" class="section-head">
         <h2 id="gallery-title">Внутри Маяка</h2>
@@ -88,6 +122,22 @@
         </div>
       </div>
       <ul class="rail" id="rail" aria-label="Скриншоты приложения">
+        <li><button type="button" class="shot" data-source="Android · Звуковой чат 2.1" aria-haspopup="dialog">
+          <span class="frame"><img src="assets/sound-pair.webp" width="810" height="1770" loading="lazy" decoding="async" alt="Тест пары телефонов с запросом и ответом в выбранной полосе"></span>
+          <span class="caption">Проверка связи <svg aria-hidden="true"><use href="#expand"/></svg></span>
+        </button></li>
+        <li><button type="button" class="shot" data-source="Android · Звуковой чат 2.1" aria-haspopup="dialog">
+          <span class="frame"><img src="assets/sound-options.webp" width="810" height="1770" loading="lazy" decoding="async" alt="Полоса частот, амплитуда и число копий сообщения"></span>
+          <span class="caption">Профиль «Ультра» <svg aria-hidden="true"><use href="#expand"/></svg></span>
+        </button></li>
+        <li><button type="button" class="shot" data-source="Android · Звуковой чат 2.1" aria-haspopup="dialog">
+          <span class="frame"><img src="assets/sound-channel.webp" width="810" height="1770" loading="lazy" decoding="async" alt="Выбор источника микрофона, количества повторов и порога сигнала"></span>
+          <span class="caption">Канал <svg aria-hidden="true"><use href="#expand"/></svg></span>
+        </button></li>
+        <li><button type="button" class="shot" data-source="Android · Звуковой чат 2.1" aria-haspopup="dialog">
+          <span class="frame"><img src="assets/sound-modem.webp" width="810" height="1770" loading="lazy" decoding="async" alt="Цифровая проверка с шумом, эхом или пропуском части сигнала"></span>
+          <span class="caption">Проверка модема <svg aria-hidden="true"><use href="#expand"/></svg></span>
+        </button></li>
         <li><button type="button" class="shot" data-source="Гостевой чат · пример" aria-haspopup="dialog">
           <span class="frame"><img src="assets/talk.webp" width="390" height="852" loading="lazy" decoding="async" alt="Сообщения и подтверждение доставки"></span>
           <span class="caption">Личный чат <svg aria-hidden="true"><use href="#expand"/></svg></span>
@@ -153,26 +203,28 @@
       <h2 id="faq-title">Частые<br> вопросы</h2>
       <div>
         <details><summary>Нужна ли мобильная связь?</summary><p>Нет. Два устройства рядом обмениваются сообщениями напрямую через динамик и микрофон. Можно также показать сообщение как QR-код. Для установки заранее скачайте приложение или откройте гостевую версию.</p></details>
-        <details><summary>Будет ли слышен звук?</summary><p>В режиме «Авто» Маяк выбирает один из четырёх ультразвуковых профилей. Слышимость зависит от телефона и вашего слуха. Если заметите щелчки, уменьшите амплитуду в настройках или используйте QR. Слышимый режим включается отдельно.</p></details>
-        <details><summary>На каком расстоянии работает Маяк?</summary><p>Дальность зависит от динамиков, микрофонов и обстановки. Начните с небольшого расстояния и запустите «Эфир» → «Проверить связь». Приложение сравнит четыре диапазона и подберёт подходящий для вашей пары.</p></details>
+        <details><summary>Какой чат выбрать?</summary><p>Для личной переписки обменяйтесь карточками в «Личных чатах» и сверьте код на двух экранах. «Звуковой чат» работает без добавления контакта. Он открыт, сообщения могут принять и другие устройства поблизости. Конфиденциальные данные туда отправлять не стоит.</p></details>
+        <details><summary>Как проверить связь двух телефонов?</summary><p>На обоих телефонах с версией 2.1 откройте «Звуковой чат», выберите «Ультра» и нажмите «Проверить связь». На одном включите ответчик, с другого отправьте запрос. Поменяйтесь ролями и сравните результаты. Если в чате уже есть сообщения, откройте настройки звука → «Тесты» → «Пара».</p></details>
+        <details><summary>Будет ли слышен звук?</summary><p>В «Звуковом чате» профиль «Ультра» использует полосу 20,63–21,33 кГц. В настройках есть повышенная полоса 22,13–22,83 кГц. Её поддерживают не все телефоны. Профиль «Тихий» на частотах 18–18,7 кГц некоторые люди слышат. Слышимость зависит от телефона и вашего слуха. Если заметите щелчки, уменьшите амплитуду в настройках или используйте QR. Профили «Быстрый» и «Устойчивый» используют слышимый звук.</p></details>
+        <details><summary>На каком расстоянии работает Маяк?</summary><p>Дальность зависит от динамиков, микрофонов и обстановки. В «Личных чатах» начните с небольшого расстояния и запустите «Эфир» → «Проверить связь». Приложение сравнит четыре диапазона и подберёт подходящий для вашей пары.</p></details>
         <details><summary>Можно попробовать без установки?</summary><p>Да. <a href="guest.html" data-guest target="_blank" rel="noopener">Откройте гостевой чат</a> на компьютере или втором телефоне и добавьте собеседника. Доступ к микрофону зависит от браузера. Пока идёт обмен, держите вкладку открытой.</p></details>
-        <details><summary>Как установить APK?</summary><p>Скачайте файл на Android 8.0 или новее и откройте его на телефоне. Здесь доступна подписанная версия 2.0.0 (7) из <a href="https://github.com/cj-isus/mayak-android/releases/tag/v2.0.0">релиза на GitHub</a>. Версия в RuStore может отличаться. Для новых чатов выберите «Личные чаты» на обоих устройствах.</p>
-        <p>SHA-256 файла <code>__SUM__</code></p></details>
+        <details><summary>Как установить APK?</summary><p>Скачайте файл на Android 8.0 или новее и откройте его на телефоне. Кнопка на сайте скачивает подписанный <a href="https://github.com/cj-isus/mayak-android/releases/tag/v2.1.0">релиз 2.1.0</a>. Его можно установить поверх версии 2.0.0 с той же подписью. В <a href="https://www.rustore.ru/catalog/app/app.mayak.transfer">RuStore</a> пока доступна 2.0.0.</p>
+        <p><a href="Mayak-2.1.0-rustore.apk.sha256" download>Скачать SHA-256</a><code>__SUM__</code></p></details>
       </div>
     </section>
   </main>
   <footer class="wrap" id="install">
-    <a class="logo" href="#top"><svg aria-hidden="true"><use href="#brand"/></svg>Маяк <span>2.0</span></a>
+    <a class="logo" href="#top"><svg aria-hidden="true"><use href="#brand"/></svg>Маяк <span>2.1</span></a>
     <div class="footer-actions">
       <a href="guest.html" data-guest target="_blank" rel="noopener">Гостевой чат <svg aria-hidden="true"><use href="#up"/></svg></a>
-      <a class="pill primary" href="mayak-2.apk" download="mayak-2.apk"><svg aria-hidden="true"><use href="#down"/></svg>Скачать APK</a>
+      <a class="pill primary" href="Mayak-2.1.0-rustore.apk" download="Mayak-2.1.0-rustore.apk"><svg aria-hidden="true"><use href="#down"/></svg>Скачать APK</a>
     </div>
   </footer>
   <div class="wrap resources">
     <a href="../">Политика конфиденциальности</a>
     <a href="https://github.com/cj-isus/mayak-android/blob/main/docs/MAYAK2.md">Инструкция</a>
     <a href="https://github.com/cj-isus/mayak-android">Исходный код</a>
-    <a href="https://www.rustore.ru/catalog/app/app.mayak.transfer">RuStore</a>
+    <a href="https://www.rustore.ru/catalog/app/app.mayak.transfer">RuStore · 2.0.0</a>
   </div>
 
   <dialog id="movie" closedby="any" aria-labelledby="movie-title">
