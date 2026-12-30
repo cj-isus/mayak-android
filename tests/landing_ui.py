@@ -42,10 +42,14 @@ def check_layout(page):
           if (document.documentElement.scrollWidth>innerWidth) check.push('root overflow')
           const hit=(a,b)=>a.x<b.right&&a.right>b.x&&a.y<b.bottom&&a.bottom>b.y
           for(const [a,b] of [['.logo','.guest'],['.ask','.intro > p'],['.answer','.intro > p'],
-               ['h1','.ask'],['.meta','.ask'],['.intro .primary','.watch'],['.ask','.answer']])
+               ['h1','.ask'],['.meta','.ask'],['.meta','.actions'],['.intro .primary','.watch'],['.ask','.answer']])
             if(hit(box(a),box(b))) check.push(a+'/'+b)
-          for(const s of ['.watch','.guest','h1','.intro .primary','.arrows','footer .pill','.logo'])
+          for(const s of ['.watch','.guest','.store-link','h1','.intro .primary','.arrows','footer .pill','.logo'])
             if(box(s).x<0||box(s).right>innerWidth+1)check.push(s+' outside')
+          const store=box('.store-link')
+          if (store.height<44||store.width<44) check.push('small RuStore target')
+          if (store.bottom>innerHeight||store.top<0) check.push('RuStore below the fold')
+          if (!document.elementFromPoint(store.x+store.width/2,store.y+store.height/2)?.closest('.store-link')) check.push('RuStore covered')
           const h=box('.horizon'),s=box('.scene')
           if(h.top>s.top+1||h.bottom<s.bottom-1||h.right<s.right-1||h.left>s.left+1)check.push('short background')
           if(box('.guest').height>55)check.push('header wrap')
@@ -181,7 +185,8 @@ def run(browser,location,mobile):
         expect(item.locator('p').first).to_be_visible()
     assert p.locator('code').text_content()==apk_hash
     store_url = 'https://www.rustore.ru/catalog/app/app.mayak.transfer'
-    for scope, label in (('#faq', 'RuStore'), ('.resources', 'Открыть в RuStore')):
+    for scope, label in (('.meta', 'Установить «Маяк» через RuStore'),
+                         ('#faq', 'RuStore'), ('.resources', 'Открыть в RuStore')):
         link = p.locator(scope+' a[href="'+store_url+'"]')
         expect(link).to_be_visible()
         expect(link).to_have_accessible_name(label)
