@@ -180,6 +180,13 @@ def run(browser,location,mobile):
         item.locator('summary').click()
         expect(item.locator('p').first).to_be_visible()
     assert p.locator('code').text_content()==apk_hash
+    store_url = 'https://www.rustore.ru/catalog/app/app.mayak.transfer'
+    for scope, label in (('#faq', 'RuStore'), ('.resources', 'Открыть в RuStore')):
+        link = p.locator(scope+' a[href="'+store_url+'"]')
+        expect(link).to_be_visible()
+        expect(link).to_have_accessible_name(label)
+    expect(p.locator('#faq a[href$="/releases/tag/v2.1.0"]')).to_be_visible()
+    assert p.evaluate('document.documentElement.scrollWidth <= innerWidth')
     with p.expect_popup() as page:
         p.locator('.guest').click()
     chat=page.value
